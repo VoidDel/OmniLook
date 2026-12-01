@@ -23,8 +23,11 @@ use crate::{
 pub type HostSlot = std::sync::Mutex<Option<Arc<handler::Host>>>;
 
 /// `--disable-gpu` halves WebView2's memory; only video needs the GPU (M0, `docs/m0-results.md`).
+/// Raise V8 heap and wasm32 linear-memory caps to 4 GiB so large CAD assemblies do not OOM.
 fn browser_args(gpu: bool) -> String {
-    let mut a = String::from("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection");
+    let mut a = String::from(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --js-flags=\"--max-old-space-size=4096 --wasm-max-mem-pages=65536\"",
+    );
     if !gpu {
         a.push_str(" --disable-gpu");
     }
