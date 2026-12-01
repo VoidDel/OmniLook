@@ -86,6 +86,18 @@ pub fn minimize_view(app: &AppHandle) {
     }
 }
 
+pub fn toggle_maximize(w: &WebviewWindow) {
+    if w.is_maximized().unwrap_or(false) {
+        let _ = w.unmaximize();
+    } else {
+        let _ = w.maximize();
+    }
+}
+
+pub fn is_maximized(w: &WebviewWindow) -> bool {
+    w.is_maximized().unwrap_or(false)
+}
+
 pub fn serve_view(_app: AppHandle) {}
 
 pub fn view_pipe() -> String {

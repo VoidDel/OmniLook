@@ -14,8 +14,8 @@ use windows::Win32::{
         Shell::{ITaskbarList, TaskbarList},
         WindowsAndMessaging::{
             ASFW_ANY, AllowSetForegroundWindow, GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW,
-            HWND_TOPMOST, IsIconic, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+            HWND_TOPMOST, IsIconic, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
+            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
             SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_APPWINDOW,
             WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
         },
@@ -330,6 +330,27 @@ pub fn window_icons(w: &WebviewWindow) {
         }
         crate::win_icon::apply(h.0 as isize);
     }
+}
+
+/// Toggles maximize via Win32 directly: `tao`'s `set_maximized` runs `apply_diff`, which calls
+/// `ShowWindow(SW_HIDE)` on windows initially shown with `SWP_NOACTIVATE` (`VISIBLE` flag unset).
+pub fn toggle_maximize(w: &WebviewWindow) {
+    if let Some(h) = hwnd(w) {
+        unsafe {
+            let _ = ShowWindow(
+                h,
+                if IsZoomed(h).as_bool() {
+                    SW_RESTORE
+                } else {
+                    SW_MAXIMIZE
+                },
+            );
+        }
+    }
+}
+
+pub fn is_maximized(w: &WebviewWindow) -> bool {
+    hwnd(w).is_some_and(|h| unsafe { IsZoomed(h).as_bool() })
 }
 
 /// Puts the preview window on the taskbar before minimizing so it never vanishes without an icon.

@@ -35,7 +35,7 @@ export function ViewApp() {
 
   useEffect(() => {
     const w = getCurrentWindow();
-    const sync = () => void w.isMaximized().then(setMaximized).catch(() => undefined);
+    const sync = () => void api.windowIsMaximized().then(setMaximized).catch(() => undefined);
     sync();
     let off: (() => void) | undefined;
     let gone = false;
@@ -45,6 +45,12 @@ export function ViewApp() {
       off?.();
     };
   }, []);
+
+  const onBarMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button, a, input, select, [role="radiogroup"]')) return;
+    if (e.detail === 2) void api.windowToggleMaximize();
+    else void getCurrentWindow().startDragging();
+  };
   const setSource = (on: boolean) => {
     setSourceState(on);
     setMeta('');
@@ -115,10 +121,10 @@ export function ViewApp() {
   const name = shown ? (shown.title ?? shown.name) : '';
   return (
     <div className="look">
-      <header className="look-bar" data-tauri-drag-region>
-        <div className="look-name" data-tauri-drag-region title={shown?.path}>
+      <header className="look-bar" onMouseDown={onBarMouseDown}>
+        <div className="look-name" title={shown?.path}>
           {shown && <FileIcon name={shown.name} isDir={shown.kind === 'folder'} />}
-          <b data-tauri-drag-region>{name}</b>
+          <b>{name}</b>
         </div>
         <div className="look-actions">
           {shown && HAS_SOURCE.includes(shown.kind) && (
@@ -142,7 +148,7 @@ export function ViewApp() {
             </button>
             <button
               type="button"
-              onClick={() => void getCurrentWindow().toggleMaximize()}
+              onClick={() => void api.windowToggleMaximize()}
               aria-label={t(maximized ? 'common.restore' : 'common.maximize')}
             >
               <Icon name={maximized ? 'restore' : 'square'} />

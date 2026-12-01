@@ -165,6 +165,16 @@ fn view_minimize(app: AppHandle) {
 }
 
 #[tauri::command]
+fn window_toggle_maximize(window: tauri::WebviewWindow) {
+    platform::toggle_maximize(&window);
+}
+
+#[tauri::command]
+fn window_is_maximized(window: tauri::WebviewWindow) -> bool {
+    platform::is_maximized(&window)
+}
+
+#[tauri::command]
 fn view_nav(app: AppHandle, state: tauri::State<'_, ViewState>, step: i32) {
     platform::nav(&app, &state, step);
 }
@@ -444,6 +454,8 @@ fn run(role: Role) -> ExitCode {
             view_show,
             view_close,
             view_minimize,
+            window_toggle_maximize,
+            window_is_maximized,
             view_nav,
             open_default,
             read_text,

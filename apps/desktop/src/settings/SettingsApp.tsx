@@ -34,7 +34,7 @@ export function SettingsApp({ platform }: { platform: Platform }) {
 
   useEffect(() => {
     const w = getCurrentWindow();
-    const sync = () => void w.isMaximized().then(setMaximized).catch(() => undefined);
+    const sync = () => void api.windowIsMaximized().then(setMaximized).catch(() => undefined);
     sync();
     let off: (() => void) | undefined;
     let gone = false;
@@ -44,6 +44,12 @@ export function SettingsApp({ platform }: { platform: Platform }) {
       off?.();
     };
   }, []);
+
+  const onBarMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button, a, input, select, [role="radiogroup"]')) return;
+    if (e.detail === 2) void api.windowToggleMaximize();
+    else void getCurrentWindow().startDragging();
+  };
 
   useEffect(() => {
     void api.getSettings().then(setS);
@@ -75,10 +81,10 @@ export function SettingsApp({ platform }: { platform: Platform }) {
 
   return (
     <div className="settings">
-      <header className="look-bar" data-tauri-drag-region>
-        <div className="look-name" data-tauri-drag-region>
+      <header className="look-bar" onMouseDown={onBarMouseDown}>
+        <div className="look-name">
           <Icon name="eye" />
-          <b data-tauri-drag-region>{t('settings.title')}</b>
+          <b>{t('settings.title')}</b>
         </div>
         <div className="winctl">
           <button type="button" onClick={() => void getCurrentWindow().minimize()} aria-label={t('common.minimize')}>
@@ -86,7 +92,7 @@ export function SettingsApp({ platform }: { platform: Platform }) {
           </button>
           <button
             type="button"
-            onClick={() => void getCurrentWindow().toggleMaximize()}
+            onClick={() => void api.windowToggleMaximize()}
             aria-label={t(maximized ? 'common.restore' : 'common.maximize')}
           >
             <Icon name={maximized ? 'restore' : 'square'} />
