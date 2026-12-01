@@ -9,8 +9,14 @@ import { xcafToGlb } from './xcafGlb';
 
 /** How finely surfaces are cut into triangles, as a share of the model's size. */
 const DEFLECTION = 0.0004;
-/** Above this size, build the GLB directly in JS per unique prototype to stay well under WebView2's 2 GB WASM limit. */
-const LOW_MEM_GLB_BYTES = 32 << 20;
+/** Above this size, build the GLB directly in JS per unique prototype to avoid RWGltf_CafWriter's per-face explosion and WASM OOM. */
+const LOW_MEM_GLB_BYTES = 8 << 20;
+
+async function fetchWasmBytes(url: string): Promise<ArrayBuffer> {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`WASM HTTP ${r.status}`);
+  return r.arrayBuffer();
+}
 
 async function fetchModelText(url: string): Promise<{ text: string; byteLength: number }> {
   const r = await fetch(url);
@@ -94,10 +100,9 @@ function exportLowMem(kernel: OcctKernel, doc: XCAFDocument, format: OcctFormat)
 self.onmessage = async (e: MessageEvent<OcctRequest>) => {
   const { url, format, wasm } = e.data;
   try {
-    let [kernel, loaded]: [OcctKernel | null, { text: string; byteLength: number } | null] = await Promise.all([
-      OcctKernel.init({ wasm }),
-      fetchModelText(url),
-    ]);
+    const [wasmBytes, firstLoaded] = await Promise.all([fetchWasmBytes(wasm), fetchModelText(url)]);
+    let loaded: { text: string; byteLength: number } | null = firstLoaded;
+    let kernel: OcctKernel | null = await OcctKernel.init({ wasm: wasmBytes });
     const { byteLength } = loaded;
     const doc = importDocument(kernel, format, loaded.text);
     // Drop the decoded text so V8 can reclaim it before tessellation.
@@ -127,7 +132,7 @@ self.onmessage = async (e: MessageEvent<OcctRequest>) => {
         }
         // WASM hit its memory limit inside RWGltf_CafWriter; retry in a fresh instance with the low-memory builder.
         kernel = null;
-        const [freshKernel, freshLoaded] = await Promise.all([OcctKernel.init({ wasm }), fetchModelText(url)]);
+        const [freshKernel, freshLoaded] = await Promise.all([OcctKernel.init({ wasm: wasmBytes }), fetchModelText(url)]);
         const freshDoc = importDocument(freshKernel, format, freshLoaded.text);
         freshLoaded.text = '';
         bytes = exportLowMem(freshKernel, freshDoc, format);

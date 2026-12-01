@@ -160,6 +160,11 @@ fn view_close(app: AppHandle, state: tauri::State<'_, ViewState>) {
 }
 
 #[tauri::command]
+fn view_minimize(app: AppHandle) {
+    platform::minimize_view(&app);
+}
+
+#[tauri::command]
 fn view_nav(app: AppHandle, state: tauri::State<'_, ViewState>, step: i32) {
     platform::nav(&app, &state, step);
 }
@@ -438,6 +443,7 @@ fn run(role: Role) -> ExitCode {
             view_ready,
             view_show,
             view_close,
+            view_minimize,
             view_nav,
             open_default,
             read_text,

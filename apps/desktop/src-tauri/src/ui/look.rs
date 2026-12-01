@@ -27,6 +27,15 @@ const ORIGIN: &str = "http://tauri.localhost";
 #[cfg(not(windows))]
 const ORIGIN: &str = "tauri://localhost";
 
+fn allow_origin(req: &Request<Vec<u8>>) -> &'static str {
+    #[cfg(debug_assertions)]
+    if req.headers().get("origin").and_then(|v| v.to_str().ok()) == Some("http://localhost:1440") {
+        return "http://localhost:1440";
+    }
+    let _ = req;
+    ORIGIN
+}
+
 /// Largest piece sent for one range request.
 const CHUNK: u64 = 8 << 20;
 /// Largest file sent whole when no range is asked for (images, PDF).
@@ -42,10 +51,11 @@ pub fn serve(app: &AppHandle, req: Request<Vec<u8>>, responder: UriSchemeRespond
             responder.respond(match path.and_then(|p| omnilook_core::audio::cover(&p)) {
                 Some((data, mime)) => Response::builder()
                     .header("Content-Type", mime)
+                    .header("Access-Control-Allow-Origin", allow_origin(&req))
                     .header("Cache-Control", "no-store")
                     .body(data)
                     .expect("response"),
-                None => status(StatusCode::NOT_FOUND),
+                None => status(StatusCode::NOT_FOUND, &req),
             })
         });
         return;
@@ -58,11 +68,23 @@ pub fn serve(app: &AppHandle, req: Request<Vec<u8>>, responder: UriSchemeRespond
             .resource_dir()
             .ok()
             .map(|d| d.join("occt").join("occt-wasm.wasm"))
-            .filter(|p| p.is_file());
+            .filter(|p| p.is_file())
+            .or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|e| e.parent().map(|d| d.join("occt").join("occt-wasm.wasm")))
+                    .filter(|p| p.is_file())
+            });
+        #[cfg(debug_assertions)]
+        let path = path.or_else(|| {
+            let dev = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../node_modules/occt-wasm/dist/occt-wasm.wasm");
+            dev.is_file().then_some(dev)
+        });
         std::thread::spawn(move || {
             responder.respond(match path {
                 Some(p) => respond(&p, &req),
-                None => status(StatusCode::NOT_FOUND),
+                None => status(StatusCode::NOT_FOUND, &req),
             })
         });
         return;
@@ -83,7 +105,7 @@ pub fn serve(app: &AppHandle, req: Request<Vec<u8>>, responder: UriSchemeRespond
     std::thread::spawn(move || {
         responder.respond(match path {
             Some(p) => respond(&p, &req),
-            None => status(StatusCode::NOT_FOUND),
+            None => status(StatusCode::NOT_FOUND, &req),
         })
     });
 }
@@ -205,9 +227,10 @@ pub fn mime(path: &Path) -> &'static str {
     }
 }
 
-fn status(code: StatusCode) -> Response<Vec<u8>> {
+fn status(code: StatusCode, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     Response::builder()
         .status(code)
+        .header("Access-Control-Allow-Origin", allow_origin(req))
         .body(Vec::new())
         .expect("response")
 }
@@ -220,10 +243,11 @@ fn range(req: &Request<Vec<u8>>) -> Option<(u64, Option<u64>)> {
 }
 
 fn respond(path: &Path, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let origin = allow_origin(req);
     // HEIC / HEIF: decoded by Windows (the HEIF extension), sent as PNG.
     if omnilook_core::image::system_decoded(path) {
         #[cfg(not(windows))]
-        return status(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        return status(StatusCode::UNSUPPORTED_MEDIA_TYPE, req);
         #[cfg(windows)]
         return match omnilook_win::wic::decode(path, omnilook_core::image::MAX_SIDE)
             .map_err(|e| e.to_string())
@@ -232,10 +256,11 @@ fn respond(path: &Path, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
             }) {
             Ok(png) => Response::builder()
                 .header("Content-Type", "image/png")
+                .header("Access-Control-Allow-Origin", origin)
                 .header("Cache-Control", "no-store")
                 .body(png)
                 .expect("response"),
-            Err(_) => status(StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            Err(_) => status(StatusCode::UNSUPPORTED_MEDIA_TYPE, req),
         };
     }
     // Images the WebView cannot decode come as PNG.
@@ -243,10 +268,11 @@ fn respond(path: &Path, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
         return match omnilook_core::image::to_png(path) {
             Ok(png) => Response::builder()
                 .header("Content-Type", "image/png")
+                .header("Access-Control-Allow-Origin", origin)
                 .header("Cache-Control", "no-store")
                 .body(png)
                 .expect("response"),
-            Err(_) => status(StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            Err(_) => status(StatusCode::UNSUPPORTED_MEDIA_TYPE, req),
         };
     }
     // Parasolid transmit solids (.x_t, .x_b) are translated to STEP AP214 for the OCCT worker.
@@ -258,20 +284,22 @@ fn respond(path: &Path, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
         return match omnilook_core::parasolid::to_step_file(path) {
             Ok(step) => Response::builder()
                 .header("Content-Type", "application/step")
-                .header("Access-Control-Allow-Origin", ORIGIN)
+                .header("Access-Control-Allow-Origin", origin)
                 .header("Cache-Control", "no-store")
                 .header("Content-Length", step.len().to_string())
                 .body(step)
                 .expect("response"),
-            Err(_) => status(StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            Err(_) => status(StatusCode::UNSUPPORTED_MEDIA_TYPE, req),
         };
     }
     let Ok(mut f) = File::open(path) else {
-        return status(StatusCode::NOT_FOUND);
+        return status(StatusCode::NOT_FOUND, req);
     };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     let (start, end, code) = match range(req) {
-        Some((s, _)) if s >= len && len > 0 => return status(StatusCode::RANGE_NOT_SATISFIABLE),
+        Some((s, _)) if s >= len && len > 0 => {
+            return status(StatusCode::RANGE_NOT_SATISFIABLE, req);
+        }
         Some((s, e)) => (
             s,
             e.unwrap_or(u64::MAX)
@@ -279,19 +307,19 @@ fn respond(path: &Path, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
                 .min(s + CHUNK - 1),
             StatusCode::PARTIAL_CONTENT,
         ),
-        None if len > WHOLE => return status(StatusCode::PAYLOAD_TOO_LARGE),
+        None if len > WHOLE => return status(StatusCode::PAYLOAD_TOO_LARGE, req),
         None => (0, len.saturating_sub(1), StatusCode::OK),
     };
     let n = if len == 0 { 0 } else { end - start + 1 };
     let mut body = vec![0u8; n as usize];
     if f.seek(SeekFrom::Start(start)).is_err() || f.read_exact(&mut body).is_err() {
-        return status(StatusCode::INTERNAL_SERVER_ERROR);
+        return status(StatusCode::INTERNAL_SERVER_ERROR, req);
     }
     let mut b = Response::builder()
         .status(code)
         .header("Content-Type", mime(path))
         .header("Accept-Ranges", "bytes")
-        .header("Access-Control-Allow-Origin", ORIGIN)
+        .header("Access-Control-Allow-Origin", origin)
         .header("Cache-Control", "no-store")
         .header("Content-Length", n.to_string());
     if code == StatusCode::PARTIAL_CONTENT {

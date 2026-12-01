@@ -165,6 +165,7 @@ export const api = {
   viewReady: () => invoke<Shown | null>('view_ready'),
   viewShow: () => invoke<void>('view_show'),
   viewClose: () => invoke<void>('view_close'),
+  viewMinimize: () => invoke<void>('view_minimize'),
   viewNav: (step: number) => invoke<void>('view_nav', { step }),
   openDefault: () => invoke<boolean>('open_default'),
   readText: (id: number) => invoke<TextPreview>('read_text', { id }),

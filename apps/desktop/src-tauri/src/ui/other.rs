@@ -80,6 +80,12 @@ pub fn window_event(_window: &tauri::Window, _event: &tauri::WindowEvent) {}
 
 pub fn window_icons(_w: &WebviewWindow) {}
 
+pub fn minimize_view(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("view") {
+        let _ = w.minimize();
+    }
+}
+
 pub fn serve_view(_app: AppHandle) {}
 
 pub fn view_pipe() -> String {

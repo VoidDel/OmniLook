@@ -15,8 +15,9 @@ use crate::paths;
 const CAP: u64 = 1 << 30;
 
 /// Raised when the page reads solids differently (names, meshing): what was kept before is read
-/// again. 2: parts named by their product, STEP's escapes written out.
-const VERSION: u32 = 2;
+/// again. 2: parts named by their product, STEP's escapes written out. 3: GBK STEP names decoded.
+/// 4: Parasolid curve/surface orientation preserved.
+const VERSION: u32 = 4;
 
 fn dir() -> PathBuf {
     paths::local_dir().join("cache").join("solids")

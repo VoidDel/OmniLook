@@ -125,18 +125,23 @@ function cadMaterials(o: THREE.Object3D) {
 }
 
 /**
- * A solid's glTF has a mesh per face (61 000 for a large assembly: as many draws each frame).
- * The faces of each part are merged by material: a few hundred draws.
+ * A solid's glTF from OCCT's `RWGltf_CafWriter` has a mesh per face (`<part>_0`, `<part>_1`…:
+ * 61 000 for a large assembly). The faces of each part are merged by material: a few hundred draws.
+ * Distinct sibling parts of an assembly (such as instanced meshes from `xcafToGlb`) are left alone.
  */
-async function mergeFaces(o: THREE.Object3D) {
+function isFaceOf(m: THREE.Object3D, parent: THREE.Object3D): boolean {
+  return !!parent.name && (m.name === parent.name || (m.name.startsWith(`${parent.name}_`) && /_\d+$/.test(m.name)));
+}
+
+export async function mergeFaces(o: THREE.Object3D) {
   const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js');
   const parents = new Set<THREE.Object3D>();
   o.traverse((c) => {
     if ((c as THREE.Mesh).isMesh && c.parent) parents.add(c.parent);
   });
   for (const p of parents) {
-    const meshes = p.children.filter((c) => (c as THREE.Mesh).isMesh) as THREE.Mesh[];
-    if (meshes.length < 2) continue;
+    if (p.children.length < 2 || !p.children.every((c) => (c as THREE.Mesh).isMesh && isFaceOf(c, p))) continue;
+    const meshes = p.children as THREE.Mesh[];
     const byMat = new Map<THREE.Material, THREE.Mesh[]>();
     for (const m of meshes) {
       const mat = m.material as THREE.Material;
@@ -144,15 +149,15 @@ async function mergeFaces(o: THREE.Object3D) {
     }
     for (const [mat, list] of byMat) {
       if (list.length < 2) continue;
-      // Position, normal and triangles only, in the parent's space.
+      // Position, normal and triangles only, in the parent's space (cloned so shared buffers are never mutated).
       const geoms = list.map((m) => {
         m.updateMatrix();
         const g = new THREE.BufferGeometry();
-        g.setAttribute('position', m.geometry.getAttribute('position'));
+        g.setAttribute('position', m.geometry.getAttribute('position').clone());
         const n = m.geometry.getAttribute('normal');
-        if (n) g.setAttribute('normal', n);
+        if (n) g.setAttribute('normal', n.clone());
         else g.computeVertexNormals();
-        g.setIndex(m.geometry.index ?? [...Array(m.geometry.getAttribute('position').count).keys()]);
+        g.setIndex(m.geometry.index ? m.geometry.index.clone() : [...Array(m.geometry.getAttribute('position').count).keys()]);
         return g.applyMatrix4(m.matrix);
       });
       const merged = mergeGeometries(geoms, false);

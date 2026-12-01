@@ -1,13 +1,25 @@
 // What the Open CASCADE worker (occt.worker.ts) is asked and answers, and the asking.
 
 /** A STEP name with its `\X2\…\X0\` (UTF-16, four hex digits a unit) and `\X\hh` escapes
- * written out; also when the backslashes have become `_`. */
+ * written out; also when the backslashes have become `_`, and raw UTF-8 / GB18030 bytes
+ * written by Chinese CAD exporters without STEP escapes. */
 export function stepName(s: string): string {
-  return s
+  const expanded = s
     .replace(/[\\_]X2[\\_]((?:[0-9A-Fa-f]{4})+)[\\_]X0[\\_]/g, (_, hex: string) =>
       String.fromCharCode(...(hex.match(/.{4}/g) ?? []).map((h) => parseInt(h, 16))),
     )
     .replace(/\\X\\([0-9A-Fa-f]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+  if (expanded === s && /[\u0080-\u00ff]/.test(s) && !/[\u0100-\uffff]/.test(s)) {
+    const bytes = Uint8Array.from(s, (c) => c.charCodeAt(0));
+    for (const enc of ['utf-8', 'gb18030'] as const) {
+      try {
+        return new TextDecoder(enc, { fatal: true }).decode(bytes);
+      } catch {
+        /* try next encoding */
+      }
+    }
+  }
+  return expanded;
 }
 
 export type OcctFormat = 'step' | 'brep';

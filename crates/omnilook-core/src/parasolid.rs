@@ -225,8 +225,8 @@ struct StepWriter<'a> {
     origin_ax2: u32,
     vertex_cache: HashMap<BrepId, u32>,
     edge_cache: HashMap<BrepId, u32>,
-    surface_cache: HashMap<BrepId, u32>,
-    curve_cache: HashMap<BrepId, u32>,
+    surface_cache: HashMap<BrepId, (u32, bool)>,
+    curve_cache: HashMap<BrepId, (u32, bool)>,
     style_cache: HashMap<Rgb, u32>,
     styled_items: Vec<u32>,
     body_names: HashMap<BrepId, String>,
@@ -441,20 +441,21 @@ impl<'a> StepWriter<'a> {
         Some(id)
     }
 
-    fn curve(&mut self, cid: BrepId, depth: u8) -> Option<u32> {
+    fn curve(&mut self, cid: BrepId, depth: u8) -> Option<(u32, bool)> {
         if depth > 8 {
             return None;
         }
-        if let Some(&id) = self.curve_cache.get(&cid) {
-            return Some(id);
+        if let Some(&res) = self.curve_cache.get(&cid) {
+            return Some(res);
         }
         let c = self.brep.curves.get(cid as usize)?;
-        let id = match &c.kind {
+        let own_pos = c.sense != Sense::Negative;
+        let (id, pos) = match &c.kind {
             CurveKind::Line { point, direction } => {
                 let p = self.pt(*point);
                 let d = self.dir(*direction);
                 let v = self.emit(&format!("VECTOR('',#{d},1.)"));
-                self.emit(&format!("LINE('',#{p},#{v})"))
+                (self.emit(&format!("LINE('',#{p},#{v})")), own_pos)
             }
             CurveKind::Circle {
                 center,
@@ -463,7 +464,10 @@ impl<'a> StepWriter<'a> {
                 radius,
             } => {
                 let ax = self.ax2(*center, *normal, *x_axis);
-                self.emit(&format!("CIRCLE('',#{ax},{})", fmt_f(*radius)))
+                (
+                    self.emit(&format!("CIRCLE('',#{ax},{})", fmt_f(*radius))),
+                    own_pos,
+                )
             }
             CurveKind::Ellipse {
                 center,
@@ -473,11 +477,14 @@ impl<'a> StepWriter<'a> {
                 minor_radius,
             } => {
                 let ax = self.ax2(*center, *normal, *x_axis);
-                self.emit(&format!(
-                    "ELLIPSE('',#{ax},{},{})",
-                    fmt_f(*major_radius),
-                    fmt_f(*minor_radius)
-                ))
+                (
+                    self.emit(&format!(
+                        "ELLIPSE('',#{ax},{},{})",
+                        fmt_f(*major_radius),
+                        fmt_f(*minor_radius)
+                    )),
+                    own_pos,
+                )
             }
             CurveKind::Parabola {
                 origin,
@@ -486,7 +493,10 @@ impl<'a> StepWriter<'a> {
                 focal_length,
             } => {
                 let ax = self.ax2(*origin, *normal, *x_axis);
-                self.emit(&format!("PARABOLA('',#{ax},{})", fmt_f(*focal_length)))
+                (
+                    self.emit(&format!("PARABOLA('',#{ax},{})", fmt_f(*focal_length))),
+                    own_pos,
+                )
             }
             CurveKind::Hyperbola {
                 origin,
@@ -496,17 +506,26 @@ impl<'a> StepWriter<'a> {
                 conjugate_radius,
             } => {
                 let ax = self.ax2(*origin, *normal, *x_axis);
-                self.emit(&format!(
-                    "HYPERBOLA('',#{ax},{},{})",
-                    fmt_f(*transverse_radius),
-                    fmt_f(*conjugate_radius)
-                ))
+                (
+                    self.emit(&format!(
+                        "HYPERBOLA('',#{ax},{},{})",
+                        fmt_f(*transverse_radius),
+                        fmt_f(*conjugate_radius)
+                    )),
+                    own_pos,
+                )
             }
-            CurveKind::Trimmed { basis_curve, .. } => self.curve(*basis_curve, depth + 1)?,
+            CurveKind::Trimmed { basis_curve, .. } => {
+                let (bid, bpos) = self.curve(*basis_curve, depth + 1)?;
+                (bid, bpos == own_pos)
+            }
             CurveKind::SurfaceParametric {
                 original_curve: Some(orig),
                 ..
-            } => self.curve(*orig, depth + 1)?,
+            } => {
+                let (oid, opos) = self.curve(*orig, depth + 1)?;
+                (oid, opos == own_pos)
+            }
             CurveKind::Intersection {
                 start_points,
                 chart_points,
@@ -534,17 +553,20 @@ impl<'a> StepWriter<'a> {
                     .into_iter()
                     .map(|p| format!("#{}", self.pt(p)))
                     .collect();
-                self.emit(&format!("POLYLINE('',({}))", ids.join(",")))
+                (
+                    self.emit(&format!("POLYLINE('',({}))", ids.join(","))),
+                    own_pos,
+                )
             }
-            CurveKind::Nurbs(n) => self.nurbs_curve(n)?,
+            CurveKind::Nurbs(n) => (self.nurbs_curve(n)?, own_pos),
             CurveKind::SurfaceParametric {
                 original_curve: None,
                 ..
             }
             | CurveKind::Unsupported { .. } => return None,
         };
-        self.curve_cache.insert(cid, id);
-        Some(id)
+        self.curve_cache.insert(cid, (id, pos));
+        Some((id, pos))
     }
 
     fn nurbs_curve(&mut self, n: &NurbsCurve) -> Option<u32> {
@@ -605,22 +627,23 @@ impl<'a> StepWriter<'a> {
         }
     }
 
-    fn surface(&mut self, sid: BrepId, depth: u8) -> Option<u32> {
+    fn surface(&mut self, sid: BrepId, depth: u8) -> Option<(u32, bool)> {
         if depth > 8 {
             return None;
         }
-        if let Some(&id) = self.surface_cache.get(&sid) {
-            return Some(id);
+        if let Some(&res) = self.surface_cache.get(&sid) {
+            return Some(res);
         }
         let s = self.brep.surfaces.get(sid as usize)?;
-        let id = match &s.kind {
+        let own_pos = s.sense != Sense::Negative;
+        let (id, pos) = match &s.kind {
             SurfaceKind::Plane {
                 point,
                 normal,
                 x_axis,
             } => {
                 let ax = self.ax2(*point, *normal, *x_axis);
-                self.emit(&format!("PLANE('',#{ax})"))
+                (self.emit(&format!("PLANE('',#{ax})")), own_pos)
             }
             SurfaceKind::Cylinder {
                 point,
@@ -629,7 +652,10 @@ impl<'a> StepWriter<'a> {
                 x_axis,
             } => {
                 let ax = self.ax2(*point, *axis, *x_axis);
-                self.emit(&format!("CYLINDRICAL_SURFACE('',#{ax},{})", fmt_f(*radius)))
+                (
+                    self.emit(&format!("CYLINDRICAL_SURFACE('',#{ax},{})", fmt_f(*radius))),
+                    own_pos,
+                )
             }
             SurfaceKind::Cone {
                 point,
@@ -647,11 +673,14 @@ impl<'a> StepWriter<'a> {
                 };
                 let ax = self.ax2(*point, neg_axis, *x_axis);
                 let half_angle = sin_half_angle.atan2(*cos_half_angle).abs();
-                self.emit(&format!(
-                    "CONICAL_SURFACE('',#{ax},{},{})",
-                    fmt_f(*radius),
-                    fmt_f(half_angle)
-                ))
+                (
+                    self.emit(&format!(
+                        "CONICAL_SURFACE('',#{ax},{},{})",
+                        fmt_f(*radius),
+                        fmt_f(half_angle)
+                    )),
+                    own_pos,
+                )
             }
             SurfaceKind::Sphere {
                 center,
@@ -660,7 +689,10 @@ impl<'a> StepWriter<'a> {
                 x_axis,
             } => {
                 let ax = self.ax2(*center, *axis, *x_axis);
-                self.emit(&format!("SPHERICAL_SURFACE('',#{ax},{})", fmt_f(*radius)))
+                (
+                    self.emit(&format!("SPHERICAL_SURFACE('',#{ax},{})", fmt_f(*radius))),
+                    own_pos,
+                )
             }
             SurfaceKind::Torus {
                 center,
@@ -670,17 +702,23 @@ impl<'a> StepWriter<'a> {
                 x_axis,
             } => {
                 let ax = self.ax2(*center, *axis, *x_axis);
-                self.emit(&format!(
-                    "TOROIDAL_SURFACE('',#{ax},{},{})",
-                    fmt_f(*major_radius),
-                    fmt_f(*minor_radius)
-                ))
+                (
+                    self.emit(&format!(
+                        "TOROIDAL_SURFACE('',#{ax},{},{})",
+                        fmt_f(*major_radius),
+                        fmt_f(*minor_radius)
+                    )),
+                    own_pos,
+                )
             }
             SurfaceKind::Swept { section, direction } => {
-                let c = self.curve(*section, 0)?;
+                let (c, cpos) = self.curve(*section, 0)?;
                 let d = self.dir(*direction);
                 let v = self.emit(&format!("VECTOR('',#{d},1.)"));
-                self.emit(&format!("SURFACE_OF_LINEAR_EXTRUSION('',#{c},#{v})"))
+                (
+                    self.emit(&format!("SURFACE_OF_LINEAR_EXTRUSION('',#{c},#{v})")),
+                    own_pos == cpos,
+                )
             }
             SurfaceKind::Spun {
                 profile,
@@ -688,28 +726,35 @@ impl<'a> StepWriter<'a> {
                 axis,
                 ..
             } => {
-                let c = self.curve(*profile, 0)?;
+                let (c, cpos) = self.curve(*profile, 0)?;
                 let ax = self.ax1(*base, *axis);
-                self.emit(&format!("SURFACE_OF_REVOLUTION('',#{c},#{ax})"))
+                (
+                    self.emit(&format!("SURFACE_OF_REVOLUTION('',#{c},#{ax})")),
+                    own_pos == cpos,
+                )
             }
             SurfaceKind::Offset {
                 basis_surface,
                 offset,
             } => {
-                let base = self.surface(*basis_surface, depth + 1)?;
-                self.emit(&format!(
-                    "OFFSET_SURFACE('',#{base},{},.F.)",
-                    fmt_f(*offset)
-                ))
+                let (base, bpos) = self.surface(*basis_surface, depth + 1)?;
+                let signed_off = if bpos { *offset } else { -*offset };
+                (
+                    self.emit(&format!(
+                        "OFFSET_SURFACE('',#{base},{},.F.)",
+                        fmt_f(signed_off)
+                    )),
+                    own_pos == bpos,
+                )
             }
-            SurfaceKind::Nurbs(n) => self.nurbs_surface(n)?,
+            SurfaceKind::Nurbs(n) => (self.nurbs_surface(n)?, own_pos),
             SurfaceKind::BlendedEdge { .. }
             | SurfaceKind::BlendBoundary { .. }
             | SurfaceKind::Mesh(_)
             | SurfaceKind::Unsupported { .. } => return None,
         };
-        self.surface_cache.insert(sid, id);
-        Some(id)
+        self.surface_cache.insert(sid, (id, pos));
+        Some((id, pos))
     }
 
     fn nurbs_surface(&mut self, n: &NurbsSurface) -> Option<u32> {
@@ -879,7 +924,7 @@ impl<'a> StepWriter<'a> {
             }
         };
 
-        let geom = cid.and_then(|c| self.curve(c, 0)).or_else(|| {
+        let (geom, geom_pos) = cid.and_then(|c| self.curve(c, 0)).or_else(|| {
             let sv = self.brep.vertices.get(e.start_vertex? as usize)?;
             let ev = self.brep.vertices.get(e.end_vertex? as usize)?;
             let p0 = self.brep.points.get(sv.point as usize)?.position;
@@ -892,10 +937,11 @@ impl<'a> StepWriter<'a> {
             let pt = self.pt(p0);
             let dir = self.dir(d);
             let vec = self.emit(&format!("VECTOR('',#{dir},1.)"));
-            Some(self.emit(&format!("LINE('',#{pt},#{vec})")))
+            Some((self.emit(&format!("LINE('',#{pt},#{vec})")), true))
         })?;
 
-        let ec = self.emit(&format!("EDGE_CURVE('',#{v1},#{v2},#{geom},.T.)"));
+        let ec_sense = if geom_pos { ".T." } else { ".F." };
+        let ec = self.emit(&format!("EDGE_CURVE('',#{v1},#{v2},#{geom},{ec_sense})"));
         self.edge_cache.insert(eid, ec);
         Some(ec)
     }
@@ -903,7 +949,7 @@ impl<'a> StepWriter<'a> {
     fn face(&mut self, fid: BrepId) -> Option<u32> {
         let f: &Face = self.brep.faces.get(fid as usize)?;
         let sid = f.surface?;
-        let surf = self.surface(sid, 0)?;
+        let (surf, surf_pos) = self.surface(sid, 0)?;
 
         let mut bounds = Vec::with_capacity(f.loops.len());
         for &lid in &f.loops {
@@ -941,12 +987,7 @@ impl<'a> StepWriter<'a> {
         if bounds.is_empty() {
             return None;
         }
-        // Cone axis was negated when converting Parasolid -> STEP, which flips the cone's natural normal.
-        let cone_flip = matches!(
-            self.brep.surfaces.get(sid as usize).map(|s| &s.kind),
-            Some(SurfaceKind::Cone { .. })
-        );
-        let same_sense = (f.sense != Sense::Negative) ^ cone_flip;
+        let same_sense = (f.sense != Sense::Negative) == surf_pos;
         let ss = if same_sense { ".T." } else { ".F." };
         Some(self.emit(&format!(
             "ADVANCED_FACE('',({}),#{surf},{ss})",

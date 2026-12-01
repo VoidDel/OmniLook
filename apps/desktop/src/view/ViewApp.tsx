@@ -137,7 +137,7 @@ export function ViewApp() {
             <span>{t('view.openDefault')}</span>
           </button>
           <div className="winctl">
-            <button type="button" onClick={() => void getCurrentWindow().minimize()} aria-label={t('common.minimize')}>
+            <button type="button" onClick={() => void api.viewMinimize()} aria-label={t('common.minimize')}>
               <Icon name="minus" />
             </button>
             <button

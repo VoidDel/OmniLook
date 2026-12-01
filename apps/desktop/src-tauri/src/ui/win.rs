@@ -7,9 +7,18 @@ use omnilook_win::{events::window_rect, handler, pipe};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WebviewWindowBuilder, Wry};
 use windows::Win32::{
     Foundation::{HWND, RECT},
-    UI::WindowsAndMessaging::{
-        ASFW_ANY, AllowSetForegroundWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_SHOWWINDOW, SetWindowPos,
+    System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    },
+    UI::{
+        Shell::{ITaskbarList, TaskbarList},
+        WindowsAndMessaging::{
+            ASFW_ANY, AllowSetForegroundWindow, GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW,
+            HWND_TOPMOST, IsIconic, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+            SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_APPWINDOW,
+            WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+        },
     },
 };
 
@@ -34,13 +43,15 @@ fn browser_args(gpu: bool) -> String {
     a
 }
 
-/// The preview window: hidden until drawn, never in the taskbar, not taking the focus.
+/// The preview window: hidden until drawn, not taking the focus; kept off the taskbar only when
+/// `close_on_blur` is enabled (otherwise it behaves like a persistent window on the taskbar).
 pub fn view_window<'a>(
     b: WebviewWindowBuilder<'a, Wry, tauri::App>,
     gpu: bool,
 ) -> WebviewWindowBuilder<'a, Wry, tauri::App> {
+    let close_on_blur = crate::settings::Settings::load().close_on_blur;
     b.focused(false)
-        .skip_taskbar(true)
+        .skip_taskbar(close_on_blur)
         .additional_browser_args(&browser_args(gpu))
 }
 
@@ -104,6 +115,9 @@ fn place_and_show(w: &WebviewWindow, anchor: Option<isize>) {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
+        }
+        if !crate::settings::Settings::load().close_on_blur {
+            ensure_on_taskbar(h);
         }
     }
 }
@@ -265,11 +279,71 @@ pub fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     }
 }
 
-/// A new window's taskbar, Alt+Tab and title icons at its DPI (`win_icon`): Tauri sets only a
-/// 32 px small icon, which the taskbar stretches.
+/// Ensures a borderless (`decorations(false)`) window has standard minimize/maximize styles and a
+/// real Windows taskbar button (`WS_EX_APPWINDOW` + `ITaskbarList::HrInit/AddTab`) so minimizing
+/// never hides the window where the user cannot find it.
+fn ensure_on_taskbar(hw: HWND) {
+    unsafe {
+        let style = GetWindowLongPtrW(hw, GWL_STYLE);
+        let want = (WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0 | WS_SYSMENU.0) as isize;
+        if style & want != want {
+            let _ = SetWindowLongPtrW(hw, GWL_STYLE, style | want);
+        }
+        let ex = GetWindowLongPtrW(hw, GWL_EXSTYLE);
+        let next_ex = (ex | WS_EX_APPWINDOW.0 as isize) & !(WS_EX_TOOLWINDOW.0 as isize);
+        if next_ex != ex {
+            let _ = SetWindowLongPtrW(hw, GWL_EXSTYLE, next_ex);
+            let _ = SetWindowPos(
+                hw,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        if let Ok(tb) =
+            CoCreateInstance::<_, ITaskbarList>(&TaskbarList, None, CLSCTX_INPROC_SERVER)
+            && tb.HrInit().is_ok()
+        {
+            let _ = tb.AddTab(hw);
+        }
+    }
+}
+
+/// A new window's taskbar, Alt+Tab and title icons at its DPI (`win_icon`), plus Win32
+/// minimize/maximize/taskbar styles for borderless windows.
 pub fn window_icons(w: &WebviewWindow) {
     if let Ok(h) = w.hwnd() {
+        let hw = HWND(h.0);
+        unsafe {
+            let style = GetWindowLongPtrW(hw, GWL_STYLE);
+            let want = (WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0 | WS_SYSMENU.0) as isize;
+            if style & want != want {
+                let _ = SetWindowLongPtrW(hw, GWL_STYLE, style | want);
+            }
+        }
+        if w.label() == "settings" || !crate::settings::Settings::load().close_on_blur {
+            ensure_on_taskbar(hw);
+        }
         crate::win_icon::apply(h.0 as isize);
+    }
+}
+
+/// Puts the preview window on the taskbar before minimizing so it never vanishes without an icon.
+pub fn minimize_view(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("view") {
+        let _ = w.set_skip_taskbar(false);
+        if let Some(h) = hwnd(&w) {
+            ensure_on_taskbar(h);
+            unsafe {
+                let _ = ShowWindow(h, SW_MINIMIZE);
+            }
+        } else {
+            let _ = w.minimize();
+        }
     }
 }
 
@@ -310,11 +384,27 @@ pub fn serve_settings(app: AppHandle) {
         return;
     };
     let handler: pipe::Handler = Arc::new(move |_line: String| {
-        if let Some(w) = app.get_webview_window("settings") {
-            let _ = w.unminimize();
-            let _ = w.show();
-            let _ = w.set_focus();
-        }
+        let app2 = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(w) = app2.get_webview_window("settings") {
+                if let Some(h) = hwnd(&w) {
+                    unsafe {
+                        let _ = ShowWindow(
+                            h,
+                            if IsIconic(h).as_bool() {
+                                SW_RESTORE
+                            } else {
+                                SW_SHOW
+                            },
+                        );
+                        let _ = SetForegroundWindow(h);
+                    }
+                }
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        });
         Reply::ok().line()
     });
     let _ = pipe::serve(&name, handler);
