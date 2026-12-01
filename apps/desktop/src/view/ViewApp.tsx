@@ -31,6 +31,20 @@ export function ViewApp() {
   const onMeta = useCallback((m: string) => setMeta(m), []);
   const firstPaint = useRef(false);
   const [source, setSourceState] = useState(loadSource);
+  const [maximized, setMaximized] = useState(false);
+
+  useEffect(() => {
+    const w = getCurrentWindow();
+    const sync = () => void w.isMaximized().then(setMaximized).catch(() => undefined);
+    sync();
+    let off: (() => void) | undefined;
+    let gone = false;
+    void w.onResized(sync).then((u) => (gone ? u() : (off = u)));
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, []);
   const setSource = (on: boolean) => {
     setSourceState(on);
     setMeta('');
@@ -125,6 +139,13 @@ export function ViewApp() {
           <div className="winctl">
             <button type="button" onClick={() => void getCurrentWindow().minimize()} aria-label={t('common.minimize')}>
               <Icon name="minus" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void getCurrentWindow().toggleMaximize()}
+              aria-label={t(maximized ? 'common.restore' : 'common.maximize')}
+            >
+              <Icon name={maximized ? 'restore' : 'square'} />
             </button>
             <button type="button" className="close" onClick={() => void api.viewClose()} aria-label={t('common.close')}>
               <Icon name="x" />

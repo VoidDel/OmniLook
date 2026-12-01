@@ -30,6 +30,20 @@ export function SettingsApp({ platform }: { platform: Platform }) {
   const { t, i18n } = useTranslation();
   const [s, setS] = useState<Settings | null>(null);
   const [version, setVersion] = useState('');
+  const [maximized, setMaximized] = useState(false);
+
+  useEffect(() => {
+    const w = getCurrentWindow();
+    const sync = () => void w.isMaximized().then(setMaximized).catch(() => undefined);
+    sync();
+    let off: (() => void) | undefined;
+    let gone = false;
+    void w.onResized(sync).then((u) => (gone ? u() : (off = u)));
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, []);
 
   useEffect(() => {
     void api.getSettings().then(setS);
@@ -69,6 +83,13 @@ export function SettingsApp({ platform }: { platform: Platform }) {
         <div className="winctl">
           <button type="button" onClick={() => void getCurrentWindow().minimize()} aria-label={t('common.minimize')}>
             <Icon name="minus" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void getCurrentWindow().toggleMaximize()}
+            aria-label={t(maximized ? 'common.restore' : 'common.maximize')}
+          >
+            <Icon name={maximized ? 'restore' : 'square'} />
           </button>
           <button type="button" className="close" onClick={() => void getCurrentWindow().close()} aria-label={t('common.close')}>
             <Icon name="x" />

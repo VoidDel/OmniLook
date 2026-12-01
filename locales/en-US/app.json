@@ -1,7 +1,9 @@
 {
   "common": {
     "close": "Close",
-    "minimize": "Minimize"
+    "minimize": "Minimize",
+    "maximize": "Maximize",
+    "restore": "Restore"
   },
   "view": {
     "openDefault": "Open with default app",

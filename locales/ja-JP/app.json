@@ -1,7 +1,9 @@
 {
   "common": {
     "close": "閉じる",
-    "minimize": "最小化"
+    "minimize": "最小化",
+    "maximize": "最大化",
+    "restore": "元に戻す"
   },
   "view": {
     "openDefault": "既定のアプリで開く",
