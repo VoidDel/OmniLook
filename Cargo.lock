@@ -2974,7 +2974,7 @@ dependencies = [
 
 [[package]]
 name = "omnilook-core"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "acadrust",
  "ammonia",
@@ -2999,7 +2999,7 @@ dependencies = [
 
 [[package]]
 name = "omnilook-desktop"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "omnilook-core",
  "omnilook-win",
@@ -3014,7 +3014,7 @@ dependencies = [
 
 [[package]]
 name = "omnilook-m0"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "omnilook-win",
  "serde",
@@ -3029,7 +3029,7 @@ dependencies = [
 
 [[package]]
 name = "omnilook-win"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "windows",
  "windows-core",
