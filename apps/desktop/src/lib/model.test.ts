@@ -23,19 +23,23 @@ describe('model', () => {
   it('knows formats by name', () => {
     expect(formatOf('Part.STEP')).toBe('step');
     expect(formatOf('a.stp')).toBe('step');
+    expect(formatOf('part.x_t')).toBe('parasolid');
+    expect(formatOf('part.X_B')).toBe('parasolid');
     expect(formatOf('x.glb')).toBe('glb');
     expect(formatOf('x.igs')).toBeNull();
     expect(formatOf('notes.txt')).toBeNull();
     expect(formatName('gltf')).toBe('glTF');
+    expect(formatName('parasolid')).toBe('Parasolid');
     expect(formatName('stl')).toBe('STL');
   });
 
   it('draws CAD formats with Z up, STEP in millimetres', () => {
-    expect(zUp('step') && zUp('stl') && zUp('3mf')).toBe(true);
+    expect(zUp('step') && zUp('parasolid') && zUp('stl') && zUp('3mf')).toBe(true);
     expect(zUp('gltf') || zUp('obj') || zUp('fbx')).toBe(false);
     expect(unitsOf('step')).toEqual({ unit: 'mm', scale: 1000 });
+    expect(unitsOf('parasolid')).toEqual({ unit: 'mm', scale: 1000 });
     expect(unitsOf('stl')).toBeNull();
-    expect(isSolid('brep') && !isSolid('glb')).toBe(true);
+    expect(isSolid('brep') && isSolid('parasolid') && !isSolid('glb')).toBe(true);
   });
 
   it('counts the parts a glTF places', () => {

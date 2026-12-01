@@ -7,7 +7,7 @@ import * as THREE from 'three';
 
 import { readOcct } from './occt';
 
-export type ModelFormat = 'stl' | 'obj' | 'ply' | 'gltf' | 'glb' | '3mf' | 'fbx' | 'dae' | '3ds' | 'amf' | 'step' | 'brep';
+export type ModelFormat = 'stl' | 'obj' | 'ply' | 'gltf' | 'glb' | '3mf' | 'fbx' | 'dae' | '3ds' | 'amf' | 'step' | 'brep' | 'parasolid';
 
 const BY_EXT: Record<string, ModelFormat> = {
   stl: 'stl',
@@ -23,6 +23,10 @@ const BY_EXT: Record<string, ModelFormat> = {
   step: 'step',
   stp: 'step',
   brep: 'brep',
+  x_t: 'parasolid',
+  x_b: 'parasolid',
+  xmt_txt: 'parasolid',
+  xmt_bin: 'parasolid',
 };
 
 export function formatOf(name: string): ModelFormat | null {
@@ -32,7 +36,9 @@ export function formatOf(name: string): ModelFormat | null {
 
 /** The name shown for a format. */
 export function formatName(f: ModelFormat): string {
-  return f === 'gltf' || f === 'glb' ? 'glTF' : f.toUpperCase();
+  if (f === 'gltf' || f === 'glb') return 'glTF';
+  if (f === 'parasolid') return 'Parasolid';
+  return f.toUpperCase();
 }
 
 /**
@@ -40,18 +46,18 @@ export function formatName(f: ModelFormat): string {
  * makes of them); the others with Y up, as glTF is.
  */
 export function zUp(f: ModelFormat): boolean {
-  return ['stl', 'step', 'brep', '3mf', 'amf', '3ds'].includes(f);
+  return ['stl', 'step', 'brep', 'parasolid', '3mf', 'amf', '3ds'].includes(f);
 }
 
 /** A STEP model's glTF is in metres: shown in millimetres again. (BREP has no unit; its glTF keeps
  * its numbers.) */
 export function unitsOf(f: ModelFormat): { unit: string; scale: number } | null {
-  return f === 'step' ? { unit: 'mm', scale: 1000 } : null;
+  return f === 'step' || f === 'parasolid' ? { unit: 'mm', scale: 1000 } : null;
 }
 
 /** Solids are read by Open CASCADE (slowly: half a minute for a large assembly). */
 export function isSolid(f: ModelFormat): boolean {
-  return f === 'step' || f === 'brep';
+  return f === 'step' || f === 'brep' || f === 'parasolid';
 }
 
 /** Files larger than this are not read (a STEP assembly of 90 MB takes half a minute). */
@@ -275,10 +281,11 @@ export async function loadModel(url: string, format: ModelFormat, opts: LoadOpti
   manager.onStart = (_url, loaded, total) => (pending = total - loaded);
   switch (format) {
     case 'step':
-    case 'brep': {
+    case 'brep':
+    case 'parasolid': {
       let glb = await opts.cache.get().catch(() => null);
       if (!glb) {
-        glb = await readOcct(url, format, opts.wasm, signal);
+        glb = await readOcct(url, format === 'brep' ? 'brep' : 'step', opts.wasm, signal);
         opts.cache.put(glb.slice(0));
       }
       parts = glbParts(glb);

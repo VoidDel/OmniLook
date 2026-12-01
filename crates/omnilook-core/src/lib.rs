@@ -11,6 +11,7 @@ pub mod image;
 pub mod kind;
 pub mod markdown;
 pub mod office;
+pub mod parasolid;
 pub mod records;
 pub mod text;
 pub mod thumbnail;

@@ -249,6 +249,23 @@ fn respond(path: &Path, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
             Err(_) => status(StatusCode::UNSUPPORTED_MEDIA_TYPE),
         };
     }
+    // Parasolid transmit solids (.x_t, .x_b) are translated to STEP AP214 for the OCCT worker.
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| omnilook_core::parasolid::is_parasolid_ext(&e.to_ascii_lowercase()))
+    {
+        return match omnilook_core::parasolid::to_step_file(path) {
+            Ok(step) => Response::builder()
+                .header("Content-Type", "application/step")
+                .header("Access-Control-Allow-Origin", ORIGIN)
+                .header("Cache-Control", "no-store")
+                .header("Content-Length", step.len().to_string())
+                .body(step)
+                .expect("response"),
+            Err(_) => status(StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        };
+    }
     let Ok(mut f) = File::open(path) else {
         return status(StatusCode::NOT_FOUND);
     };

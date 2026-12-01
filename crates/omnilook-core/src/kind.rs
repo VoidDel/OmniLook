@@ -64,6 +64,10 @@ fn model_by_content(ext: &str, head: &[u8]) -> bool {
         }
         // STEP (ISO 10303-21).
         "step" | "stp" => head.trim_ascii_start().starts_with(b"ISO-10303-21"),
+        // Parasolid transmit text/binary (.x_t, .x_b, .xmt_txt, .xmt_bin).
+        ext if crate::parasolid::is_parasolid_ext(ext) => {
+            crate::parasolid::looks_like_parasolid(head)
+        }
         _ => false,
     }
 }
