@@ -46,6 +46,8 @@ pub struct Shown {
     url: String,
     /// Media the window can play (`audio::UNPLAYABLE` cannot).
     playable: bool,
+    /// File-size and triangle caps unlocked in settings.
+    unlimited: bool,
 }
 
 struct Current {
@@ -87,6 +89,7 @@ impl ViewState {
             .unwrap_or_default();
         let token = format!("{id:x}{:x}{nanos:x}", std::process::id());
         let meta = std::fs::metadata(&path).ok();
+        let unlimited = Settings::load().unlimited;
         let shown = Shown {
             id,
             name: path
@@ -96,6 +99,7 @@ impl ViewState {
             title,
             kind: view_kind(&path),
             playable: audio::playable(&path),
+            unlimited,
             size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
             modified: meta
                 .and_then(|m| m.modified().ok())
@@ -193,6 +197,14 @@ fn path_of(state: &ViewState, id: u64) -> Result<PathBuf, String> {
         .ok_or_else(|| "stale".into())
 }
 
+fn path_and_mode(state: &ViewState, id: u64) -> Result<(PathBuf, bool), String> {
+    state
+        .shown()
+        .filter(|s| s.id == id)
+        .map(|s| (s.path, s.unlimited))
+        .ok_or_else(|| "stale".into())
+}
+
 /// Runs a previewer off the window's thread.
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
@@ -207,18 +219,18 @@ async fn read_text(
     id: u64,
     state: tauri::State<'_, ViewState>,
 ) -> Result<text::TextPreview, String> {
-    let path = path_of(&state, id)?;
-    blocking(move || text::preview(&path).map_err(|e| e.to_string())).await
+    let (path, unlimited) = path_and_mode(&state, id)?;
+    blocking(move || text::preview_opts(&path, unlimited).map_err(|e| e.to_string())).await
 }
 
 /// Token classes for the text (`text::highlight`), asked for after the plain text is shown.
 /// The file is read again rather than the text sent back: reading is cheaper.
 #[tauri::command]
 async fn highlight(id: u64, state: tauri::State<'_, ViewState>) -> Result<Vec<u32>, String> {
-    let path = path_of(&state, id)?;
+    let (path, unlimited) = path_and_mode(&state, id)?;
     blocking(move || {
-        let t = text::read(&path).map_err(|e| e.to_string())?;
-        Ok(text::highlight(&path, &t.text))
+        let t = text::read_opts(&path, unlimited).map_err(|e| e.to_string())?;
+        Ok(text::highlight_opts(&path, &t.text, unlimited))
     })
     .await
 }
@@ -230,9 +242,10 @@ async fn read_markdown(
     id: u64,
     state: tauri::State<'_, ViewState>,
 ) -> Result<MarkdownPreview, String> {
+    let (_, unlimited) = path_and_mode(&state, id)?;
     let (path, token) = state.token_of(id).ok_or("stale")?;
     blocking(move || {
-        let t = text::read(&path).map_err(|e| e.to_string())?;
+        let t = text::read_opts(&path, unlimited).map_err(|e| e.to_string())?;
         let html = markdown::render(&t.text, |dest| {
             Some(format!("{}/r/{token}/{}", look::BASE, look::encode(dest)))
         });
@@ -278,8 +291,8 @@ async fn read_font(
     locale: String,
     state: tauri::State<'_, ViewState>,
 ) -> Result<font::FontInfo, String> {
-    let path = path_of(&state, id)?;
-    blocking(move || Ok(font::read(&path, &locale))).await
+    let (path, unlimited) = path_and_mode(&state, id)?;
+    blocking(move || Ok(font::read_opts(&path, &locale, unlimited))).await
 }
 
 /// Word, Excel or PowerPoint text without Office (`office::read`).
@@ -288,8 +301,8 @@ async fn read_office(
     id: u64,
     state: tauri::State<'_, ViewState>,
 ) -> Result<office::OfficePreview, String> {
-    let path = path_of(&state, id)?;
-    blocking(move || office::read(&path)).await
+    let (path, unlimited) = path_and_mode(&state, id)?;
+    blocking(move || office::read_opts(&path, unlimited)).await
 }
 
 /// A CAD drawing as lines, areas and labels (`cad::Drawing::encode`), sent as bytes: a large
@@ -299,12 +312,13 @@ async fn read_cad(
     id: u64,
     state: tauri::State<'_, ViewState>,
 ) -> Result<tauri::ipc::Response, String> {
-    let path = path_of(&state, id)?;
+    let (path, unlimited) = path_and_mode(&state, id)?;
+    let stack = if unlimited { 512 << 20 } else { 256 << 20 };
     blocking(move || {
         std::thread::Builder::new()
             .name("cad".into())
-            .stack_size(256 << 20)
-            .spawn(move || cad::read(&path).map(|d| d.encode()))
+            .stack_size(stack)
+            .spawn(move || cad::read_opts(&path, unlimited).map(|d| d.encode()))
             .map_err(|e| e.to_string())?
             .join()
             .map_err(|_| "the drawing could not be read".to_owned())?
@@ -366,8 +380,8 @@ fn open_url(url: String) -> bool {
 
 #[tauri::command]
 async fn read_hex(id: u64, state: tauri::State<'_, ViewState>) -> Result<hex::HexPreview, String> {
-    let path = path_of(&state, id)?;
-    blocking(move || hex::read(&path).map_err(|e| e.to_string())).await
+    let (path, unlimited) = path_and_mode(&state, id)?;
+    blocking(move || hex::read_opts(&path, unlimited).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
@@ -375,9 +389,13 @@ async fn read_folder(
     id: u64,
     state: tauri::State<'_, ViewState>,
 ) -> Result<folder::FolderPreview, String> {
-    let path = path_of(&state, id)?;
-    blocking(move || folder::read(&path, Duration::from_millis(400)).map_err(|e| e.to_string()))
-        .await
+    let (path, unlimited) = path_and_mode(&state, id)?;
+    let budget = if unlimited {
+        Duration::from_secs(10)
+    } else {
+        Duration::from_millis(400)
+    };
+    blocking(move || folder::read_opts(&path, budget, unlimited).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
@@ -386,8 +404,8 @@ async fn read_archive(
     locale: String,
     state: tauri::State<'_, ViewState>,
 ) -> Result<archive::ArchivePreview, String> {
-    let path = path_of(&state, id)?;
-    blocking(move || Ok(archive::read(&path, Some(&locale)))).await
+    let (path, unlimited) = path_and_mode(&state, id)?;
+    blocking(move || Ok(archive::read_opts(&path, Some(&locale), unlimited))).await
 }
 
 // --- settings commands ------------------------------------------------------------------------
@@ -485,6 +503,7 @@ fn run(role: Role) -> ExitCode {
             let handle = app.handle().clone();
             match &role {
                 Role::View(args) => {
+                    let unlimited = Settings::load().unlimited;
                     let name = args
                         .path
                         .file_name()
@@ -500,8 +519,8 @@ fn run(role: Role) -> ExitCode {
                     .min_inner_size(420.0, 280.0)
                     .decorations(false)
                     .visible(false)
-                    .data_directory(paths::webview_dir(gpu));
-                    platform::view_window(b, gpu)
+                    .data_directory(paths::webview_dir(gpu, unlimited));
+                    platform::view_window(b, gpu, unlimited)
                         .build()
                         .inspect(platform::window_icons)?;
                     platform::serve_view(handle);
@@ -517,7 +536,7 @@ fn run(role: Role) -> ExitCode {
                     .min_inner_size(560.0, 420.0)
                     .decorations(false)
                     .visible(false)
-                    .data_directory(paths::webview_dir(false));
+                    .data_directory(paths::webview_dir(false, false));
                     platform::settings_window(b)
                         .build()
                         .inspect(platform::window_icons)?;

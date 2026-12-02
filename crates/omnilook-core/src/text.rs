@@ -125,10 +125,15 @@ fn syntax_in<'a>(set: &'a SyntaxSet, path: &Path, text: &str) -> Option<&'a Synt
 }
 
 pub fn read(path: &Path) -> std::io::Result<TextPreview> {
+    read_opts(path, false)
+}
+
+pub fn read_opts(path: &Path, unlimited: bool) -> std::io::Result<TextPreview> {
+    let max_bytes = if unlimited { 256 << 20 } else { MAX_BYTES };
     let mut f = File::open(path)?;
     let len = f.metadata()?.len();
-    let mut buf = Vec::with_capacity(len.min(MAX_BYTES) as usize);
-    f.by_ref().take(MAX_BYTES).read_to_end(&mut buf)?;
+    let mut buf = Vec::with_capacity(len.min(max_bytes).min(64 << 20) as usize);
+    f.by_ref().take(max_bytes).read_to_end(&mut buf)?;
     let (text, encoding) = decode(&buf);
     let language = match records::detect(path, &text) {
         Some(f) => Some(f.name().to_owned()),
@@ -136,7 +141,7 @@ pub fn read(path: &Path) -> std::io::Result<TextPreview> {
     };
     Ok(TextPreview {
         text,
-        truncated: len > MAX_BYTES,
+        truncated: len > max_bytes,
         encoding: encoding.to_owned(),
         language,
         records: None,
@@ -145,9 +150,13 @@ pub fn read(path: &Path) -> std::io::Result<TextPreview> {
 
 /// [`read`], plus the summary of firmware records, which reads the whole file.
 pub fn preview(path: &Path) -> std::io::Result<TextPreview> {
-    let mut t = read(path)?;
+    preview_opts(path, false)
+}
+
+pub fn preview_opts(path: &Path, unlimited: bool) -> std::io::Result<TextPreview> {
+    let mut t = read_opts(path, unlimited)?;
     if let Some(format) = records::detect(path, &t.text) {
-        t.records = records::scan(path, format).ok();
+        t.records = records::scan_opts(path, format, unlimited).ok();
     }
     Ok(t)
 }
@@ -219,7 +228,17 @@ fn class_of(stack: &ScopeStack) -> Option<Class> {
 /// page's string indices). Ranges never cross a line break. Empty when the text is too long or no
 /// syntax is known; partial when the time budget runs out.
 pub fn highlight(path: &Path, text: &str) -> Vec<u32> {
-    if text.len() > MAX_HIGHLIGHT {
+    highlight_opts(path, text, false)
+}
+
+pub fn highlight_opts(path: &Path, text: &str, unlimited: bool) -> Vec<u32> {
+    let max_highlight = if unlimited { 8 << 20 } else { MAX_HIGHLIGHT };
+    let budget = if unlimited {
+        Duration::from_secs(4)
+    } else {
+        HIGHLIGHT_BUDGET
+    };
+    if text.len() > max_highlight {
         return Vec::new();
     }
     // Firmware records are coloured by the page, line by line.
@@ -231,7 +250,7 @@ pub fn highlight(path: &Path, text: &str) -> Vec<u32> {
     };
     let mut out = Vec::new();
     let mut at = 0u32; // UTF-16 offset of the piece
-    walk(set, syntax, text, |piece, class| {
+    walk_budget(set, syntax, text, budget, |piece, class| {
         let n = piece.encode_utf16().count() as u32;
         // Line breaks get no class.
         let vn = piece.trim_end_matches(['\n', '\r']).encode_utf16().count() as u32;
@@ -251,6 +270,16 @@ fn walk(
     set: &SyntaxSet,
     syntax: &SyntaxReference,
     text: &str,
+    f: impl FnMut(&str, Option<Class>),
+) -> usize {
+    walk_budget(set, syntax, text, HIGHLIGHT_BUDGET, f)
+}
+
+fn walk_budget(
+    set: &SyntaxSet,
+    syntax: &SyntaxReference,
+    text: &str,
+    budget: Duration,
     mut f: impl FnMut(&str, Option<Class>),
 ) -> usize {
     let start = Instant::now();
@@ -258,7 +287,7 @@ fn walk(
     let mut stack = ScopeStack::new();
     let mut covered = 0;
     for line in text.split_inclusive('\n') {
-        if start.elapsed() > HIGHLIGHT_BUDGET {
+        if start.elapsed() > budget {
             break;
         }
         let Ok(ops) = state.parse_line(line, set) else {

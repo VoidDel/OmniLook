@@ -158,6 +158,10 @@ fn units_name(u: i16) -> Option<&'static str> {
 }
 
 pub fn read(path: &Path) -> Result<Drawing, String> {
+    read_opts(path, false)
+}
+
+pub fn read_opts(path: &Path, unlimited: bool) -> Result<Drawing, String> {
     let dwg = is_dwg(path);
     let doc = if dwg {
         let options = DwgReadOptions {
@@ -178,12 +182,16 @@ pub fn read(path: &Path) -> Result<Drawing, String> {
             .and_then(|r| r.read())
             .map_err(|e| e.to_string())?
     };
-    Ok(draw(&doc, if dwg { "DWG" } else { "DXF" }))
+    Ok(draw_opts(&doc, if dwg { "DWG" } else { "DXF" }, unlimited))
 }
 
 /// The drawing seen from above.
 pub fn draw(doc: &CadDocument, format: &'static str) -> Drawing {
-    let mut p = Painter::new(doc);
+    draw_opts(doc, format, false)
+}
+
+pub fn draw_opts(doc: &CadDocument, format: &'static str, unlimited: bool) -> Drawing {
+    let mut p = Painter::new(doc, unlimited);
     let inherit = Inherit {
         color: FOREGROUND,
         layer: "0",
@@ -735,6 +743,10 @@ struct Painter<'a> {
     visits: usize,
     full: bool,
     pts: Vec<(f64, f64)>,
+    max_points: usize,
+    max_labels: usize,
+    max_visits: usize,
+    max_hatch_lines: f64,
 }
 
 fn rgb_of(c: &Color) -> Option<u32> {
@@ -747,7 +759,7 @@ fn rgb_of(c: &Color) -> Option<u32> {
 }
 
 impl<'a> Painter<'a> {
-    fn new(doc: &'a CadDocument) -> Self {
+    fn new(doc: &'a CadDocument, unlimited: bool) -> Self {
         let layers = doc
             .layers
             .iter()
@@ -779,6 +791,14 @@ impl<'a> Painter<'a> {
             visits: 0,
             full: false,
             pts: Vec::new(),
+            max_points: if unlimited { 500_000_000 } else { MAX_POINTS },
+            max_labels: if unlimited { 10_000_000 } else { MAX_LABELS },
+            max_visits: if unlimited { 500_000_000 } else { MAX_VISITS },
+            max_hatch_lines: if unlimited {
+                500_000.0
+            } else {
+                MAX_HATCH_LINES
+            },
         }
     }
 
@@ -804,7 +824,7 @@ impl<'a> Painter<'a> {
     }
 
     fn room(&mut self, n: usize) -> bool {
-        if self.points + n > MAX_POINTS {
+        if self.points + n > self.max_points {
             self.full = true;
         }
         !self.full
@@ -892,7 +912,7 @@ impl<'a> Painter<'a> {
         if text.trim().is_empty() || !height.is_finite() || height <= 0.0 {
             return;
         }
-        if self.labels.len() >= MAX_LABELS {
+        if self.labels.len() >= self.max_labels {
             self.full = true;
             return;
         }
@@ -936,7 +956,7 @@ impl<'a> Painter<'a> {
 
     fn entity(&mut self, e: &EntityType, xf: &Xf, inherit: &Inherit, depth: u8) {
         self.visits += 1;
-        if self.visits > MAX_VISITS {
+        if self.visits > self.max_visits {
             self.full = true;
         }
         if self.full {
@@ -1379,7 +1399,7 @@ impl<'a> Painter<'a> {
             })
             .sum::<f64>()
             * if h.is_double { 2.0 } else { 1.0 };
-        if !diagonal.is_finite() || lines > MAX_HATCH_LINES {
+        if !diagonal.is_finite() || lines > self.max_hatch_lines {
             self.fill(&o, color, 64, &rings);
             return;
         }

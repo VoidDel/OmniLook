@@ -36,23 +36,55 @@ pub fn looks_like_parasolid(head: &[u8]) -> bool {
 
 /// Reads a Parasolid file from disk and converts it to STEP AP214 bytes.
 pub fn to_step_file(path: &Path) -> Result<Vec<u8>, String> {
+    to_step_file_opts(path, false)
+}
+
+/// Reads a Parasolid file from disk and converts it to STEP AP214 bytes, optionally lifting node
+/// and file-size caps.
+pub fn to_step_file_opts(path: &Path, unlimited: bool) -> Result<Vec<u8>, String> {
     let bytes = fs::read(path).map_err(|e| format!("read failed: {e}"))?;
-    to_step_bytes(&bytes)
+    to_step_bytes_opts(&bytes, unlimited)
 }
 
 /// Parses Parasolid `.x_t` or `.x_b` bytes and emits ISO-10303-21 STEP AP214 bytes.
 pub fn to_step_bytes(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let brep = parse_brep(bytes)?;
+    to_step_bytes_opts(bytes, false)
+}
+
+/// Parses Parasolid `.x_t` or `.x_b` bytes and emits ISO-10303-21 STEP AP214 bytes, optionally
+/// lifting node and file-size caps.
+pub fn to_step_bytes_opts(bytes: &[u8], unlimited: bool) -> Result<Vec<u8>, String> {
+    let brep = parse_brep(bytes, unlimited)?;
     let step = emit_step(&brep);
     Ok(step.into_bytes())
 }
 
-fn parse_brep(bytes: &[u8]) -> Result<BrepModel, String> {
+fn parse_brep(bytes: &[u8], unlimited: bool) -> Result<BrepModel, String> {
     let registry =
         BuiltinProfileRegistry::compiled().map_err(|e| format!("parasolid registry: {e}"))?;
-    let limits = DocumentLimits {
-        max_nodes: 4_000_000,
-        ..DocumentLimits::default()
+    let (insp_limits, limits) = if unlimited {
+        (
+            InspectionLimits {
+                max_file_size: usize::MAX / 2,
+                max_string_bytes: usize::MAX / 4,
+            },
+            DocumentLimits {
+                max_file_size: usize::MAX / 2,
+                max_nodes: usize::MAX / 4,
+                max_schema_types: 1_048_576,
+                max_fields_per_type: 65_536,
+                max_string_bytes: usize::MAX / 4,
+                max_variable_elements: usize::MAX / 4,
+            },
+        )
+    } else {
+        (
+            InspectionLimits::default(),
+            DocumentLimits {
+                max_nodes: 4_000_000,
+                ..DocumentLimits::default()
+            },
+        )
     };
 
     let is_text = bytes
@@ -60,8 +92,8 @@ fn parse_brep(bytes: &[u8]) -> Result<BrepModel, String> {
         .is_some_and(|h| h.windows(11).any(|w| w == b"**PARASOLID"));
 
     if is_text {
-        let header = inspect_xt(bytes, InspectionLimits::default())
-            .map_err(|e| format!("parasolid text header: {e}"))?;
+        let header =
+            inspect_xt(bytes, insp_limits).map_err(|e| format!("parasolid text header: {e}"))?;
         let key =
             SchemaKey::parse(&header.schema_key).map_err(|e| format!("parasolid schema: {e}"))?;
         let provider = registry
@@ -71,8 +103,8 @@ fn parse_brep(bytes: &[u8]) -> Result<BrepModel, String> {
             parse_xt(bytes, &provider, limits).map_err(|e| format!("parasolid text parse: {e}"))?;
         map_xt_brep(&doc).map_err(|e| format!("parasolid brep map: {e}"))
     } else {
-        let header = inspect_xb(bytes, InspectionLimits::default())
-            .map_err(|e| format!("parasolid binary header: {e}"))?;
+        let header =
+            inspect_xb(bytes, insp_limits).map_err(|e| format!("parasolid binary header: {e}"))?;
         let key =
             SchemaKey::parse(&header.schema_key).map_err(|e| format!("parasolid schema: {e}"))?;
         let provider = registry

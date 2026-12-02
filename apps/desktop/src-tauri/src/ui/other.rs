@@ -15,6 +15,7 @@ pub type HostSlot = ();
 pub fn view_window<'a>(
     b: WebviewWindowBuilder<'a, Wry, tauri::App>,
     _gpu: bool,
+    _unlimited: bool,
 ) -> WebviewWindowBuilder<'a, Wry, tauri::App> {
     b
 }

@@ -24,6 +24,40 @@ const MAX_COLS: usize = 30;
 const MAX_SHEETS: usize = 12;
 const MAX_SLIDES: usize = 300;
 
+#[derive(Clone, Copy)]
+struct Limits {
+    max_part: u64,
+    max_blocks: usize,
+    max_rows: usize,
+    max_cols: usize,
+    max_sheets: usize,
+    max_slides: usize,
+}
+
+impl Limits {
+    fn new(unlimited: bool) -> Self {
+        if unlimited {
+            Self {
+                max_part: u64::MAX,
+                max_blocks: 500_000,
+                max_rows: 200_000,
+                max_cols: 2_000,
+                max_sheets: 1_024,
+                max_slides: 20_000,
+            }
+        } else {
+            Self {
+                max_part: MAX_PART,
+                max_blocks: MAX_BLOCKS,
+                max_rows: MAX_ROWS,
+                max_cols: MAX_COLS,
+                max_sheets: MAX_SHEETS,
+                max_slides: MAX_SLIDES,
+            }
+        }
+    }
+}
+
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const S: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -96,25 +130,25 @@ fn ext(path: &Path) -> String {
 
 type Zip = zip::ZipArchive<BufReader<File>>;
 
-fn part(z: &mut Zip, name: &str) -> Result<Option<String>, String> {
+fn part(z: &mut Zip, name: &str, lim: Limits) -> Result<Option<String>, String> {
     let mut f = match z.by_name(name) {
         Ok(f) => f,
         Err(zip::result::ZipError::FileNotFound) => return Ok(None),
         Err(e) => return Err(e.to_string()),
     };
-    if f.size() > MAX_PART {
+    if f.size() > lim.max_part {
         return Err(format!("{name} is too large"));
     }
-    let mut s = String::with_capacity(f.size() as usize);
+    let mut s = String::with_capacity(f.size().min(64 << 20) as usize);
     f.by_ref()
-        .take(MAX_PART)
+        .take(lim.max_part)
         .read_to_string(&mut s)
         .map_err(|e| e.to_string())?;
     Ok(Some(s))
 }
 
-fn need(z: &mut Zip, name: &str) -> Result<String, String> {
-    part(z, name)?.ok_or_else(|| format!("no {name}"))
+fn need(z: &mut Zip, name: &str, lim: Limits) -> Result<String, String> {
+    part(z, name, lim)?.ok_or_else(|| format!("no {name}"))
 }
 
 fn parse(xml: &str) -> Result<Document<'_>, String> {
@@ -136,8 +170,13 @@ fn toggle(n: Option<Node>) -> bool {
 }
 
 /// Relationship ids of a part's `.rels` and the parts they name, relative to `dir`.
-fn rels(z: &mut Zip, rels_name: &str, dir: &str) -> Result<HashMap<String, String>, String> {
-    let Some(xml) = part(z, rels_name)? else {
+fn rels(
+    z: &mut Zip,
+    rels_name: &str,
+    dir: &str,
+    lim: Limits,
+) -> Result<HashMap<String, String>, String> {
+    let Some(xml) = part(z, rels_name, lim)? else {
         return Ok(HashMap::new());
     };
     let doc = parse(&xml)?;
@@ -215,9 +254,9 @@ fn cell_text(tc: Node) -> String {
         .join("\n")
 }
 
-fn blocks(parent: Node, out: &mut Vec<Block>) {
+fn blocks(parent: Node, out: &mut Vec<Block>, lim: Limits) {
     for n in parent.children().filter(|n| n.is_element()) {
-        if out.len() >= MAX_BLOCKS {
+        if out.len() >= lim.max_blocks {
             return;
         }
         if is(&n, W, "p") {
@@ -226,7 +265,7 @@ fn blocks(parent: Node, out: &mut Vec<Block>) {
             let rows = n
                 .children()
                 .filter(|r| is(r, W, "tr"))
-                .take(MAX_ROWS)
+                .take(lim.max_rows)
                 .map(|tr| {
                     tr.children()
                         .filter(|c| is(c, W, "tc"))
@@ -238,26 +277,26 @@ fn blocks(parent: Node, out: &mut Vec<Block>) {
         } else if is(&n, W, "sdt")
             && let Some(content) = child(&n, W, "sdtContent")
         {
-            blocks(content, out);
+            blocks(content, out, lim);
         }
     }
 }
 
-fn word(z: &mut Zip) -> Result<OfficePreview, String> {
-    let xml = need(z, "word/document.xml")?;
+fn word(z: &mut Zip, lim: Limits) -> Result<OfficePreview, String> {
+    let xml = need(z, "word/document.xml", lim)?;
     let doc = parse(&xml)?;
     let body = doc
         .descendants()
         .find(|n| is(n, W, "body"))
         .ok_or("no document body")?;
     let mut out = Vec::new();
-    blocks(body, &mut out);
+    blocks(body, &mut out, lim);
     // Empty paragraphs between others are spacing in Word; one is enough here.
     out.dedup_by(|b, a| {
         matches!((a, b), (Block::Para { runs: x, .. }, Block::Para { runs: y, .. }) if x.is_empty() && y.is_empty())
     });
     Ok(OfficePreview::Word {
-        truncated: out.len() >= MAX_BLOCKS,
+        truncated: out.len() >= lim.max_blocks,
         blocks: out,
     })
 }
@@ -283,8 +322,8 @@ fn all_text(n: Node) -> String {
         .collect()
 }
 
-fn excel(z: &mut Zip) -> Result<OfficePreview, String> {
-    let shared: Vec<String> = match part(z, "xl/sharedStrings.xml")? {
+fn excel(z: &mut Zip, lim: Limits) -> Result<OfficePreview, String> {
+    let shared: Vec<String> = match part(z, "xl/sharedStrings.xml", lim)? {
         Some(xml) => {
             let doc = parse(&xml)?;
             doc.descendants()
@@ -294,9 +333,9 @@ fn excel(z: &mut Zip) -> Result<OfficePreview, String> {
         }
         None => Vec::new(),
     };
-    let book = need(z, "xl/workbook.xml")?;
+    let book = need(z, "xl/workbook.xml", lim)?;
     let book = parse(&book)?;
-    let targets = rels(z, "xl/_rels/workbook.xml.rels", "xl/")?;
+    let targets = rels(z, "xl/_rels/workbook.xml.rels", "xl/", lim)?;
     let named: Vec<(String, String)> = book
         .descendants()
         .filter(|n| is(n, S, "sheet"))
@@ -306,8 +345,8 @@ fn excel(z: &mut Zip) -> Result<OfficePreview, String> {
         })
         .collect();
     let mut sheets = Vec::new();
-    for (name, target) in named.into_iter().take(MAX_SHEETS) {
-        let Some(xml) = part(z, &target)? else {
+    for (name, target) in named.into_iter().take(lim.max_sheets) {
+        let Some(xml) = part(z, &target, lim)? else {
             continue;
         };
         let doc = parse(&xml)?;
@@ -319,7 +358,7 @@ fn excel(z: &mut Zip) -> Result<OfficePreview, String> {
                 .attribute("r")
                 .and_then(|r| r.parse::<usize>().ok())
                 .map_or(rows.len(), |r| r.saturating_sub(1));
-            if at >= MAX_ROWS {
+            if at >= lim.max_rows {
                 truncated = true;
                 break;
             }
@@ -329,7 +368,7 @@ fn excel(z: &mut Zip) -> Result<OfficePreview, String> {
             let mut cells: Vec<String> = Vec::new();
             for (i, c) in row.children().filter(|c| is(c, S, "c")).enumerate() {
                 let col = c.attribute("r").and_then(column).unwrap_or(i);
-                if col >= MAX_COLS {
+                if col >= lim.max_cols {
                     truncated = true;
                     continue;
                 }
@@ -362,19 +401,19 @@ fn excel(z: &mut Zip) -> Result<OfficePreview, String> {
 
 // --- PowerPoint ------------------------------------------------------------------------------
 
-fn powerpoint(z: &mut Zip) -> Result<OfficePreview, String> {
-    let pres = need(z, "ppt/presentation.xml")?;
+fn powerpoint(z: &mut Zip, lim: Limits) -> Result<OfficePreview, String> {
+    let pres = need(z, "ppt/presentation.xml", lim)?;
     let pres = parse(&pres)?;
-    let targets = rels(z, "ppt/_rels/presentation.xml.rels", "ppt/")?;
+    let targets = rels(z, "ppt/_rels/presentation.xml.rels", "ppt/", lim)?;
     let order: Vec<String> = pres
         .descendants()
         .filter(|n| is(n, P, "sldId"))
         .filter_map(|n| targets.get(n.attribute((R, "id"))?).cloned())
         .collect();
-    let truncated = order.len() > MAX_SLIDES;
+    let truncated = order.len() > lim.max_slides;
     let mut slides = Vec::new();
-    for target in order.into_iter().take(MAX_SLIDES) {
-        let Some(xml) = part(z, &target)? else {
+    for target in order.into_iter().take(lim.max_slides) {
+        let Some(xml) = part(z, &target, lim)? else {
             continue;
         };
         let doc = parse(&xml)?;
@@ -395,12 +434,17 @@ fn powerpoint(z: &mut Zip) -> Result<OfficePreview, String> {
 }
 
 pub fn read(path: &Path) -> Result<OfficePreview, String> {
+    read_opts(path, false)
+}
+
+pub fn read_opts(path: &Path, unlimited: bool) -> Result<OfficePreview, String> {
+    let lim = Limits::new(unlimited);
     let f = File::open(path).map_err(|e| e.to_string())?;
     let mut z = zip::ZipArchive::new(BufReader::new(f)).map_err(|e| e.to_string())?;
     match ext(path).as_str() {
-        "xlsx" | "xlsm" | "xltx" => excel(&mut z),
-        "pptx" | "pptm" | "ppsx" => powerpoint(&mut z),
-        _ => word(&mut z),
+        "xlsx" | "xlsm" | "xltx" => excel(&mut z, lim),
+        "pptx" | "pptm" | "ppsx" => powerpoint(&mut z, lim),
+        _ => word(&mut z, lim),
     }
 }
 

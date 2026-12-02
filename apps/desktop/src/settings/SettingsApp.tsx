@@ -103,33 +103,38 @@ export function SettingsApp({ platform }: { platform: Platform }) {
         </div>
       </header>
       <main className="set-body">
-        {/* Hotkey, starting with the system, the icon and closing on blur belong to the agent,
-            which only Windows has (docs/development-plan.md §7). */}
-        {platform === 'win' && <h2>{t('settings.general')}</h2>}
-        {platform === 'win' && (
+        <h2>{t('settings.general')}</h2>
         <div className="set-group">
-          <Row label={t('settings.hotkey')} hint={t('settings.hotkeyHint')}>
-            <Segmented
-              value={s.hotkey}
-              label={t('settings.hotkey')}
-              options={[
-                ['ctrlSpace', 'Ctrl+Space'],
-                ['space', t('settings.hotkeySpace')],
-              ]}
-              onChange={(hotkey) => save({ ...s, hotkey })}
-            />
-          </Row>
-          <Row label={t('settings.closeOnBlur')} hint={t('settings.closeOnBlurHint')}>
-            <Switch checked={s.closeOnBlur} label={t('settings.closeOnBlur')} onChange={(closeOnBlur) => save({ ...s, closeOnBlur })} />
-          </Row>
-          <Row label={t('settings.autostart')} hint={t('settings.autostartHint')}>
-            <Switch checked={s.autostart} label={t('settings.autostart')} onChange={(autostart) => save({ ...s, autostart })} />
-          </Row>
-          <Row label={t('settings.tray')} hint={t('settings.trayHint')}>
-            <Switch checked={s.tray} label={t('settings.tray')} onChange={(tray) => save({ ...s, tray })} />
+          {/* Hotkey, starting with the system, the icon and closing on blur belong to the agent,
+              which only Windows has (docs/development-plan.md §7). */}
+          {platform === 'win' && (
+            <>
+              <Row label={t('settings.hotkey')} hint={t('settings.hotkeyHint')}>
+                <Segmented
+                  value={s.hotkey}
+                  label={t('settings.hotkey')}
+                  options={[
+                    ['ctrlSpace', 'Ctrl+Space'],
+                    ['space', t('settings.hotkeySpace')],
+                  ]}
+                  onChange={(hotkey) => save({ ...s, hotkey })}
+                />
+              </Row>
+              <Row label={t('settings.closeOnBlur')} hint={t('settings.closeOnBlurHint')}>
+                <Switch checked={s.closeOnBlur} label={t('settings.closeOnBlur')} onChange={(closeOnBlur) => save({ ...s, closeOnBlur })} />
+              </Row>
+              <Row label={t('settings.autostart')} hint={t('settings.autostartHint')}>
+                <Switch checked={s.autostart} label={t('settings.autostart')} onChange={(autostart) => save({ ...s, autostart })} />
+              </Row>
+              <Row label={t('settings.tray')} hint={t('settings.trayHint')}>
+                <Switch checked={s.tray} label={t('settings.tray')} onChange={(tray) => save({ ...s, tray })} />
+              </Row>
+            </>
+          )}
+          <Row label={t('settings.unlimited')} hint={t('settings.unlimitedHint')}>
+            <Switch checked={s.unlimited} label={t('settings.unlimited')} onChange={(unlimited) => save({ ...s, unlimited })} />
           </Row>
         </div>
-        )}
         <h2>{t('settings.appearance')}</h2>
         <div className="set-group">
           <Row label={t('settings.language')}>

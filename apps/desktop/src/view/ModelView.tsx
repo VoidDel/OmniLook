@@ -102,7 +102,7 @@ export default function ModelView({ shown, onMeta }: { shown: Shown; onMeta: (me
     if (!frame.current) frame.current = requestAnimationFrame(render);
   }, [render]);
 
-  const tooLarge = shown.size > (isSolid(format) ? MAX_BYTES.occt : MAX_BYTES.mesh);
+  const tooLarge = !shown.unlimited && shown.size > (isSolid(format) ? MAX_BYTES.occt : MAX_BYTES.mesh);
 
   // Read the model.
   useEffect(() => {
@@ -128,7 +128,10 @@ export default function ModelView({ shown, onMeta }: { shown: Shown; onMeta: (me
     }).then(
       (l) => {
         window.clearInterval(tick);
-        if (!abort.signal.aborted) setLoaded(l);
+        if (!abort.signal.aborted) {
+          if (l.triangles > EDGE_LIMIT) setEdges(false);
+          setLoaded(l);
+        }
       },
       (e: unknown) => {
         window.clearInterval(tick);
@@ -267,7 +270,7 @@ export default function ModelView({ shown, onMeta }: { shown: Shown; onMeta: (me
   useEffect(() => {
     const s = scene.current;
     if (!s || !loaded) return;
-    if (edges && !s.edges && loaded.triangles <= EDGE_LIMIT) {
+    if (edges && !s.edges && (shown.unlimited || loaded.triangles <= EDGE_LIMIT)) {
       const mat = new THREE.LineBasicMaterial({ color: 0x1f2329, transparent: true, opacity: 0.55 });
       const meshes: THREE.Mesh[] = [];
       s.model.traverse((o) => {
@@ -282,7 +285,7 @@ export default function ModelView({ shown, onMeta }: { shown: Shown; onMeta: (me
     }
     showAll(s.edges, edges);
     redraw();
-  }, [edges, loaded, redraw]);
+  }, [edges, loaded, shown.unlimited, redraw]);
 
   // Hidden parts.
   useEffect(() => {
@@ -467,10 +470,10 @@ export default function ModelView({ shown, onMeta }: { shown: Shown; onMeta: (me
             type="button"
             className={`btn ghost${edges ? ' on' : ''}`}
             onClick={() => setEdges((e) => !e)}
-            title={loaded.triangles > EDGE_LIMIT ? t('model.edgesTooMany') : t('model.edges')}
+            title={!shown.unlimited && loaded.triangles > EDGE_LIMIT ? t('model.edgesTooMany') : t('model.edges')}
             aria-label={t('model.edges')}
             aria-pressed={edges}
-            disabled={loaded.triangles > EDGE_LIMIT}
+            disabled={!shown.unlimited && loaded.triangles > EDGE_LIMIT}
           >
             <Icon name="grid" />
           </button>

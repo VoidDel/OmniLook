@@ -41,6 +41,11 @@ fn millis(t: SystemTime) -> Option<u64> {
 }
 
 pub fn read(path: &Path, budget: Duration) -> std::io::Result<FolderPreview> {
+    read_opts(path, budget, false)
+}
+
+pub fn read_opts(path: &Path, budget: Duration, unlimited: bool) -> std::io::Result<FolderPreview> {
+    let max_items = if unlimited { usize::MAX } else { MAX_ITEMS };
     let start = Instant::now();
     let mut items = Vec::new();
     for e in fs::read_dir(path)?.flatten() {
@@ -81,7 +86,7 @@ pub fn read(path: &Path, budget: Duration) -> std::io::Result<FolderPreview> {
             }
         }
     }
-    items.truncate(MAX_ITEMS);
+    items.truncate(max_items);
     Ok(FolderPreview {
         items,
         files,

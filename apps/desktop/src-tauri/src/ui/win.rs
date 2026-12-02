@@ -7,8 +7,9 @@ use omnilook_win::{events::window_rect, handler, pipe};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WebviewWindowBuilder, Wry};
 use windows::Win32::{
     Foundation::{HWND, RECT},
-    System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    System::{
+        Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx},
+        SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
     },
     UI::{
         Shell::{ITaskbarList, TaskbarList},
@@ -31,11 +32,30 @@ use crate::{
 /// The thread running system preview handlers, started on first use.
 pub type HostSlot = std::sync::Mutex<Option<Arc<handler::Host>>>;
 
+/// Physical RAM in MiB, falling back to 16 GiB if the query fails.
+fn system_ram_mb() -> u64 {
+    let mut mem = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GlobalMemoryStatusEx(&mut mem) }.is_ok() && mem.ullTotalPhys > 0 {
+        mem.ullTotalPhys >> 20
+    } else {
+        16_384
+    }
+}
+
 /// `--disable-gpu` halves WebView2's memory; only video needs the GPU (M0, `docs/m0-results.md`).
-/// Raise V8 heap and wasm32 linear-memory caps to 4 GiB so large CAD assemblies do not OOM.
-fn browser_args(gpu: bool) -> String {
-    let mut a = String::from(
-        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --js-flags=\"--max-old-space-size=4096 --wasm-max-mem-pages=65536\"",
+/// Raises V8 heap and wasm32 linear-memory caps to 4 GiB by default, or 75% of physical RAM (at
+/// least 8 GiB) when `unlimited` is enabled.
+fn browser_args(gpu: bool, unlimited: bool) -> String {
+    let heap_mb = if unlimited {
+        (system_ram_mb() * 3 / 4).max(8192)
+    } else {
+        4096
+    };
+    let mut a = format!(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --js-flags=\"--max-old-space-size={heap_mb} --wasm-max-mem-pages=65536\""
     );
     if !gpu {
         a.push_str(" --disable-gpu");
@@ -48,17 +68,18 @@ fn browser_args(gpu: bool) -> String {
 pub fn view_window<'a>(
     b: WebviewWindowBuilder<'a, Wry, tauri::App>,
     gpu: bool,
+    unlimited: bool,
 ) -> WebviewWindowBuilder<'a, Wry, tauri::App> {
     let close_on_blur = crate::settings::Settings::load().close_on_blur;
     b.focused(false)
         .skip_taskbar(close_on_blur)
-        .additional_browser_args(&browser_args(gpu))
+        .additional_browser_args(&browser_args(gpu, unlimited))
 }
 
 pub fn settings_window<'a>(
     b: WebviewWindowBuilder<'a, Wry, tauri::App>,
 ) -> WebviewWindowBuilder<'a, Wry, tauri::App> {
-    b.additional_browser_args(&browser_args(false))
+    b.additional_browser_args(&browser_args(false, false))
 }
 
 fn notify_agent(req: Request) {

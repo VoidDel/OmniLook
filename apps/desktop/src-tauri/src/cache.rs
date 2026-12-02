@@ -13,6 +13,8 @@ use crate::paths;
 
 /// The most the kept glTF files take together.
 const CAP: u64 = 1 << 30;
+/// Solid cache cap when `unlimited` is enabled (large assemblies produce larger GLBs).
+const UNLIMITED_CAP: u64 = 8 << 30;
 
 /// Raised when the page reads solids differently (names, meshing): what was kept before is read
 /// again. 2: parts named by their product, STEP's escapes written out. 3: GBK STEP names decoded.
@@ -74,7 +76,12 @@ pub fn put(path: &Path, glb: &[u8]) -> io::Result<()> {
     let tmp = e.with_extension("tmp");
     fs::File::create(&tmp)?.write_all(glb)?;
     fs::rename(&tmp, &e)?;
-    trim(&dir(), CAP);
+    let cap = if crate::settings::Settings::load().unlimited {
+        UNLIMITED_CAP
+    } else {
+        CAP
+    };
+    trim(&dir(), cap);
     Ok(())
 }
 

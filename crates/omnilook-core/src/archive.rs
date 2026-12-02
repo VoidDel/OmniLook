@@ -36,6 +36,11 @@ pub struct ArchivePreview {
 }
 
 pub fn read(path: &Path, locale: Option<&str>) -> ArchivePreview {
+    read_opts(path, locale, false)
+}
+
+pub fn read_opts(path: &Path, locale: Option<&str>, unlimited: bool) -> ArchivePreview {
+    let max_entries = if unlimited { usize::MAX } else { MAX_ENTRIES };
     let opts = OpenOptions {
         locale: locale.map(str::to_owned),
         ..Default::default()
@@ -82,7 +87,7 @@ pub fn read(path: &Path, locale: Option<&str>) -> ArchivePreview {
             p.files += 1;
             p.size += e.size;
         }
-        if p.entries.len() < MAX_ENTRIES {
+        if p.entries.len() < max_entries {
             p.entries.push(ArchiveEntry {
                 path: e.path.clone(),
                 dir,

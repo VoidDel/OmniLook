@@ -112,7 +112,9 @@
     "tray": "Show the notification-area icon",
     "trayHint": "When it is off, start Omni Look again from the Start menu to open this window",
     "closeOnBlur": "Close the preview when it loses focus",
-    "closeOnBlurHint": "Closes when another window comes to the front; moving between the preview and the window it was opened from keeps it"
+    "closeOnBlurHint": "Closes when another window comes to the front; moving between the preview and the window it was opened from keeps it",
+    "unlimited": "Unlock file size and memory limits",
+    "unlimitedHint": "Scale previews to your system's actual hardware resources; opening huge files may use significant memory"
   },
   "archive": {
     "summary": "{files, plural, one {# file} other {# files}}, {folders, plural, one {# folder} other {# folders}}, {size} in all",

@@ -100,8 +100,20 @@ pub fn decode(path: &Path, max_side: u32) -> windows::core::Result<Rgba> {
             0.0,
             WICBitmapPaletteTypeCustom,
         )?;
-        let stride = w * 4;
-        let mut pixels = vec![0u8; (stride * h) as usize];
+        let stride = w.checked_mul(4).ok_or(windows::core::Error::from_hresult(
+            windows::Win32::Foundation::E_OUTOFMEMORY,
+        ))?;
+        let total =
+            (stride as usize)
+                .checked_mul(h as usize)
+                .ok_or(windows::core::Error::from_hresult(
+                    windows::Win32::Foundation::E_OUTOFMEMORY,
+                ))?;
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(total).map_err(|_| {
+            windows::core::Error::from_hresult(windows::Win32::Foundation::E_OUTOFMEMORY)
+        })?;
+        pixels.resize(total, 0);
         conv.CopyPixels(std::ptr::null(), stride, &mut pixels)?;
         Ok(Rgba {
             width: w,

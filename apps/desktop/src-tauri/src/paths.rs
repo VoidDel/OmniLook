@@ -73,10 +73,14 @@ pub fn local_dir() -> PathBuf {
     xdg_dir("XDG_DATA_HOME", ".local/share")
 }
 
-/// The WebView2 profile for a GPU mode: WebView2 refuses to share a profile between processes
-/// started with different browser arguments.
-pub fn webview_dir(gpu: bool) -> PathBuf {
-    local_dir()
-        .join("WebView")
-        .join(if gpu { "gpu" } else { "cpu" })
+/// The WebView2 profile for a GPU and memory mode: WebView2 refuses to share a profile between
+/// processes started with different browser arguments.
+pub fn webview_dir(gpu: bool, unlimited: bool) -> PathBuf {
+    let profile = match (gpu, unlimited) {
+        (true, true) => "gpu-unlimited",
+        (true, false) => "gpu",
+        (false, true) => "cpu-unlimited",
+        (false, false) => "cpu",
+    };
+    local_dir().join("WebView").join(profile)
 }

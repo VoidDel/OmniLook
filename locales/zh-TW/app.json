@@ -112,7 +112,9 @@
     "tray": "顯示通知區域圖示",
     "trayHint": "關閉時，再次從開始功能表啟動 Omni Look 即開啟這個視窗",
     "closeOnBlur": "失去焦點時關閉預覽",
-    "closeOnBlurHint": "切換到其他視窗時自動關閉；在預覽視窗和開啟它的視窗之間切換不受影響"
+    "closeOnBlurHint": "切換到其他視窗時自動關閉；在預覽視窗和開啟它的視窗之間切換不受影響",
+    "unlimited": "解除檔案大小與記憶體上限",
+    "unlimitedHint": "依系統實際硬體資源載入超大模型、圖紙與檔案；開啟超大檔案可能佔用較多記憶體"
   },
   "archive": {
     "summary": "{files} 個檔案，{folders} 個資料夾，共 {size}",

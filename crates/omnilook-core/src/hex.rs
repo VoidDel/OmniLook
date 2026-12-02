@@ -6,6 +6,8 @@ use serde::Serialize;
 
 /// Bytes shown.
 pub const MAX_BYTES: usize = 4096;
+/// Bytes shown when `unlimited` is enabled.
+pub const UNLIMITED_BYTES: usize = 256 << 10;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,13 +44,22 @@ pub fn dump(bytes: &[u8]) -> String {
 }
 
 pub fn read(path: &Path) -> std::io::Result<HexPreview> {
+    read_opts(path, false)
+}
+
+pub fn read_opts(path: &Path, unlimited: bool) -> std::io::Result<HexPreview> {
+    let max_bytes = if unlimited {
+        UNLIMITED_BYTES
+    } else {
+        MAX_BYTES
+    };
     let mut f = File::open(path)?;
     let len = f.metadata()?.len();
-    let mut buf = Vec::with_capacity(MAX_BYTES);
-    f.by_ref().take(MAX_BYTES as u64).read_to_end(&mut buf)?;
+    let mut buf = Vec::with_capacity((len as usize).min(max_bytes));
+    f.by_ref().take(max_bytes as u64).read_to_end(&mut buf)?;
     Ok(HexPreview {
         dump: dump(&buf),
-        truncated: len > MAX_BYTES as u64,
+        truncated: len > max_bytes as u64,
     })
 }
 

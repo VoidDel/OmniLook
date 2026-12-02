@@ -244,28 +244,36 @@ fn range(req: &Request<Vec<u8>>) -> Option<(u64, Option<u64>)> {
 
 fn respond(path: &Path, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let origin = allow_origin(req);
+    let unlimited = crate::settings::Settings::load().unlimited;
     // HEIC / HEIF: decoded by Windows (the HEIF extension), sent as PNG.
     if omnilook_core::image::system_decoded(path) {
         #[cfg(not(windows))]
         return status(StatusCode::UNSUPPORTED_MEDIA_TYPE, req);
         #[cfg(windows)]
-        return match omnilook_win::wic::decode(path, omnilook_core::image::MAX_SIDE)
-            .map_err(|e| e.to_string())
-            .and_then(|i| {
-                omnilook_core::image::rgba_to_png(i.width, i.height, i.pixels, i.orientation)
-            }) {
-            Ok(png) => Response::builder()
-                .header("Content-Type", "image/png")
-                .header("Access-Control-Allow-Origin", origin)
-                .header("Cache-Control", "no-store")
-                .body(png)
-                .expect("response"),
-            Err(_) => status(StatusCode::UNSUPPORTED_MEDIA_TYPE, req),
-        };
+        {
+            let max_side = if unlimited {
+                omnilook_core::image::UNLIMITED_SIDE
+            } else {
+                omnilook_core::image::MAX_SIDE
+            };
+            return match omnilook_win::wic::decode(path, max_side)
+                .map_err(|e| e.to_string())
+                .and_then(|i| {
+                    omnilook_core::image::rgba_to_png(i.width, i.height, i.pixels, i.orientation)
+                }) {
+                Ok(png) => Response::builder()
+                    .header("Content-Type", "image/png")
+                    .header("Access-Control-Allow-Origin", origin)
+                    .header("Cache-Control", "no-store")
+                    .body(png)
+                    .expect("response"),
+                Err(_) => status(StatusCode::UNSUPPORTED_MEDIA_TYPE, req),
+            };
+        }
     }
     // Images the WebView cannot decode come as PNG.
     if omnilook_core::image::needs_conversion(path) {
-        return match omnilook_core::image::to_png(path) {
+        return match omnilook_core::image::to_png_opts(path, unlimited) {
             Ok(png) => Response::builder()
                 .header("Content-Type", "image/png")
                 .header("Access-Control-Allow-Origin", origin)
@@ -281,7 +289,7 @@ fn respond(path: &Path, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
         .and_then(|e| e.to_str())
         .is_some_and(|e| omnilook_core::parasolid::is_parasolid_ext(&e.to_ascii_lowercase()))
     {
-        return match omnilook_core::parasolid::to_step_file(path) {
+        return match omnilook_core::parasolid::to_step_file_opts(path, unlimited) {
             Ok(step) => Response::builder()
                 .header("Content-Type", "application/step")
                 .header("Access-Control-Allow-Origin", origin)
@@ -307,11 +315,18 @@ fn respond(path: &Path, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
                 .min(s + CHUNK - 1),
             StatusCode::PARTIAL_CONTENT,
         ),
-        None if len > WHOLE => return status(StatusCode::PAYLOAD_TOO_LARGE, req),
+        None if !unlimited && len > WHOLE => return status(StatusCode::PAYLOAD_TOO_LARGE, req),
         None => (0, len.saturating_sub(1), StatusCode::OK),
     };
     let n = if len == 0 { 0 } else { end - start + 1 };
-    let mut body = vec![0u8; n as usize];
+    let Ok(n_usize) = usize::try_from(n) else {
+        return status(StatusCode::PAYLOAD_TOO_LARGE, req);
+    };
+    let mut body = Vec::new();
+    if body.try_reserve_exact(n_usize).is_err() {
+        return status(StatusCode::PAYLOAD_TOO_LARGE, req);
+    }
+    body.resize(n_usize, 0);
     if f.seek(SeekFrom::Start(start)).is_err() || f.read_exact(&mut body).is_err() {
         return status(StatusCode::INTERNAL_SERVER_ERROR, req);
     }

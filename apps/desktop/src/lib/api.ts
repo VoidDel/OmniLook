@@ -21,6 +21,8 @@ export interface Shown {
   url: string;
   /** Media the window can play (AVI, WMV, WMA… cannot). */
   playable: boolean;
+  /** File-size and triangle caps unlocked in settings. */
+  unlimited: boolean;
 }
 
 /** A sound file's tags and format (crates/omnilook-core/src/audio.rs). */
@@ -54,6 +56,8 @@ export interface Settings {
   tray: boolean;
   /** Close the preview when another window comes to the front. */
   closeOnBlur: boolean;
+  /** Unlock file-size, entity-count and memory caps. */
+  unlimited: boolean;
   /** Look for a new version once a day and when the settings open (Windows). */
   checkUpdates: boolean;
   language: string;

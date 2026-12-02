@@ -8,6 +8,8 @@ use image::{DynamicImage, RgbaImage};
 
 /// Larger images are scaled down to this side first.
 pub const MAX_SIDE: u32 = 4096;
+/// Maximum side when `unlimited` is enabled (within WebView2/Blink 2D bitmap limits).
+pub const UNLIMITED_SIDE: u32 = 16_384;
 /// Images claiming more than this per side are refused before decoding.
 const LIMIT_SIDE: u32 = 32_768;
 
@@ -51,18 +53,29 @@ pub fn rgba_to_png(
 }
 
 pub fn to_png(path: &Path) -> Result<Vec<u8>, String> {
+    to_png_opts(path, false)
+}
+
+pub fn to_png_opts(path: &Path, unlimited: bool) -> Result<Vec<u8>, String> {
     let mut reader = image::ImageReader::open(path)
         .map_err(|e| e.to_string())?
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(LIMIT_SIDE);
-    limits.max_image_height = Some(LIMIT_SIDE);
-    limits.max_alloc = Some(1 << 30);
+    if unlimited {
+        limits.max_image_width = None;
+        limits.max_image_height = None;
+        limits.max_alloc = None;
+    } else {
+        limits.max_image_width = Some(LIMIT_SIDE);
+        limits.max_image_height = Some(LIMIT_SIDE);
+        limits.max_alloc = Some(1 << 30);
+    }
     reader.limits(limits);
     let img = reader.decode().map_err(|e| e.to_string())?;
-    let img = if img.width() > MAX_SIDE || img.height() > MAX_SIDE {
-        img.thumbnail(MAX_SIDE, MAX_SIDE)
+    let max_side = if unlimited { UNLIMITED_SIDE } else { MAX_SIDE };
+    let img = if img.width() > max_side || img.height() > max_side {
+        img.thumbnail(max_side, max_side)
     } else {
         img
     };

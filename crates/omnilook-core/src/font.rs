@@ -80,6 +80,10 @@ pub fn is_font(path: &Path) -> bool {
 }
 
 pub fn read(path: &Path, locale: &str) -> FontInfo {
+    read_opts(path, locale, false)
+}
+
+pub fn read_opts(path: &Path, locale: &str, unlimited: bool) -> FontInfo {
     let every = FontInfo {
         latin: true,
         cjk: true,
@@ -90,7 +94,7 @@ pub fn read(path: &Path, locale: &str) -> FontInfo {
     let Ok(meta) = std::fs::metadata(path) else {
         return every;
     };
-    if meta.len() > MAX_BYTES {
+    if !unlimited && meta.len() > MAX_BYTES {
         return every;
     }
     let Ok(data) = std::fs::read(path) else {

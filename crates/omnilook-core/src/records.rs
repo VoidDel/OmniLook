@@ -113,8 +113,14 @@ pub const MAX_SCAN: u64 = 512 << 20;
 
 /// Reads `path` as `format` records.
 pub fn scan(path: &Path, format: Format) -> std::io::Result<Summary> {
+    scan_opts(path, format, false)
+}
+
+/// Reads `path` as `format` records, optionally lifting scan and report caps.
+pub fn scan_opts(path: &Path, format: Format, unlimited: bool) -> std::io::Result<Summary> {
+    let max_scan = if unlimited { u64::MAX } else { MAX_SCAN };
     let mut reader = BufReader::with_capacity(1 << 16, File::open(path)?);
-    let mut s = Scanner::new(format);
+    let mut s = Scanner::new(format, unlimited);
     let mut line = Vec::with_capacity(128);
     let mut read = 0u64;
     loop {
@@ -123,8 +129,8 @@ pub fn scan(path: &Path, format: Format) -> std::io::Result<Summary> {
         if n == 0 {
             break;
         }
-        read += n as u64;
-        if read > MAX_SCAN {
+        read = read.saturating_add(n as u64);
+        if read > max_scan {
             s.partial = true;
             break;
         }
@@ -135,7 +141,7 @@ pub fn scan(path: &Path, format: Format) -> std::io::Result<Summary> {
 
 /// Reads records from text already in memory.
 pub fn scan_text(text: &str, format: Format) -> Summary {
-    let mut s = Scanner::new(format);
+    let mut s = Scanner::new(format, false);
     for line in text.split('\n') {
         s.line(line.as_bytes());
     }
@@ -144,6 +150,8 @@ pub fn scan_text(text: &str, format: Format) -> Summary {
 
 struct Scanner {
     format: Format,
+    max_ranges: usize,
+    max_bad: usize,
     index: u32,
     records: u64,
     data_bytes: u64,
@@ -160,9 +168,11 @@ struct Scanner {
 }
 
 impl Scanner {
-    fn new(format: Format) -> Self {
+    fn new(format: Format, unlimited: bool) -> Self {
         Scanner {
             format,
+            max_ranges: if unlimited { 65_536 } else { MAX_RANGES },
+            max_bad: if unlimited { 100_000 } else { MAX_BAD },
             index: 0,
             records: 0,
             data_bytes: 0,
@@ -200,7 +210,7 @@ impl Scanner {
             Ok(()) => self.records += 1,
             Err((problem, expected)) => {
                 self.bad_count += 1;
-                if self.bad.len() < MAX_BAD {
+                if self.bad.len() < self.max_bad {
                     self.bad.push(BadLine {
                         line: at,
                         problem,
@@ -356,7 +366,7 @@ impl Scanner {
             (Some(a), Some(b)) => Some([a[0], b[1]]),
             _ => None,
         };
-        self.ranges.truncate(MAX_RANGES);
+        self.ranges.truncate(self.max_ranges);
         Summary {
             format: self.format,
             records: self.records,
